@@ -58,17 +58,30 @@ M.adapters = {
     flags = { "--paging=never", "-l", "markdown" }, width_flag = "--terminal-width", theme_flag = "--theme",
   },
   cat = {
-    binary = "cat", probe_args = { "--version" }, reload = "external",
+    -- BSD, macOS and busybox cat have no --version, so prove it runs by reading /dev/null.
+    binary = "cat", probe_args = { "/dev/null" }, reload = "external",
   },
 }
 
 -- The watcher used for renderers without reload of their own.
 M.watcher = { binary = "watchexec", probe_args = { "--version" } }
 
-M.default_renderers = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }
+-- Every adapter name, for validation and error messages.
+M.all_renderers = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }
+
+-- Default chain: renderers that were run against a real Rex server first. rdxt and mddog were never
+-- run here, so they are opt-in: list them in `renderers` or force one with renderer=NAME.
+M.default_renderers = { "glow", "mdfried", "mdcat", "bat", "cat" }
 
 local function valid_names()
-  return table.concat(M.default_renderers, ", ")
+  return table.concat(M.all_renderers, ", ")
+end
+
+-- Expand `~` and `~/...` using HOME. `~user` is not supported and is returned unchanged.
+function M.expand_home(path, home)
+  if path == "~" then return home end
+  if path:sub(1, 2) == "~/" then return home .. path:sub(2) end
+  return path
 end
 
 local function copy_list(list)
@@ -153,14 +166,21 @@ function M.configure(user)
   end
   if user.root ~= nil then
     require_type("root", user.root, "string")
-    cfg.root = user.root
+    local home = os.getenv("HOME") or ""
+    local root = M.expand_home(user.root, home)
+    if root:sub(1, 1) ~= "/" then
+      error("rex-md: setting `root` must be an absolute path or start with `~`, got `" .. user.root .. "`", 0)
+    end
+    cfg.root = root
   end
   if user.path_search ~= nil then
     require_type("path_search", user.path_search, "table")
     for _, dir in ipairs(user.path_search) do
       if type(dir) ~= "string" then error("rex-md: setting `path_search` must be a list of strings", 0) end
     end
-    cfg.path_search = copy_list(user.path_search)
+    local home = os.getenv("HOME") or ""
+    cfg.path_search = {}
+    for i, dir in ipairs(user.path_search) do cfg.path_search[i] = M.expand_home(dir, home) end
   end
   return cfg
 end
@@ -191,7 +211,10 @@ local function watch_wrapper(watchexec, file)
   else
     append(argv, { "-W", M.dirname(file), "-f", base })
   end
-  append(argv, { "--ignore-nothing", "-c", "-r", "--" })
+  -- --shell=none: watchexec otherwise joins the command into one string and runs it through a shell,
+  -- so a file name like `a;touch x.md` would execute. With none, each argv element is passed to
+  -- execvp as is (`watchexec --help`, "--shell").
+  append(argv, { "--shell=none", "--ignore-nothing", "-c", "-r", "--" })
   return argv
 end
 
@@ -323,12 +346,27 @@ local function state_dir()
   return home() .. "/.cache/rex-md"
 end
 
-local function file_readable(path)
-  local f = io.open(path, "r")
-  if not f then return false end
-  local _, err = f:read(0)
-  f:close()
-  return err == nil
+local MAX_FILE_KB = 5120 -- warn above 5 MB; glow and the watcher re-render the whole file
+
+-- Never io.open a path to validate it: opening a FIFO blocks until a writer appears.
+-- Lua reference, rex.exec: runs without a shell, bounded by `timeout`; non-zero exit is a result.
+local function test_path(flag, path)
+  local r = rex.exec({ "test", flag, path }, { timeout = 5 })
+  return r ~= nil and r.ok == true
+end
+
+-- Returns nil when `file` is a readable regular file, else a reason.
+local function check_file(file)
+  if not test_path("-e", file) then return "does not exist" end
+  if not test_path("-f", file) then return "is not a regular file (directory, pipe, socket or device)" end
+  if not test_path("-r", file) then return "is not readable" end
+  return nil
+end
+
+local function file_is_large(file)
+  -- find -size +Nk is POSIX; rounds up to whole kilobytes.
+  local r = rex.exec({ "find", file, "-maxdepth", "0", "-size", "+" .. MAX_FILE_KB .. "k", "-print" }, { timeout = 5 })
+  return r ~= nil and r.ok == true and r.stdout ~= ""
 end
 
 local function read_first_line(path)
@@ -360,7 +398,8 @@ local function search_dirs(cfg)
 end
 
 -- A probe that finds a binary on disk and proves it runs. A mise shim can exist for a tool that has
--- no active version; running it fails, and that is reported instead of opening a dead pane.
+-- no active version; running it fails, so every candidate is tried in order and the first one that
+-- runs wins. The first failure is reported only when nothing works.
 local function make_probe(cfg)
   local dirs = search_dirs(cfg)
   local cache = {}
@@ -368,27 +407,31 @@ local function make_probe(cfg)
     local hit = cache[adapter.binary]
     if hit == nil then
       hit = {}
-      local found
       for _, dir in ipairs(dirs) do
         local candidate = dir .. "/" .. adapter.binary
-        if file_readable(candidate) then found = candidate break end
-      end
-      if not found then
-        hit.reason = "`" .. adapter.binary .. "` not found"
-      else
-        local argv = { found }
-        append(argv, adapter.probe_args)
-        -- Lua reference, rex.exec: runs without a shell; non-zero exit is a result, check `ok`.
-        local r, err = rex.exec(argv, { timeout = 5 })
-        if r == nil then
-          hit.reason = "`" .. found .. "` did not start: " .. tostring(err)
-        elseif not r.ok then
-          local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-          if #first > 90 then first = first:sub(1, 90) .. "..." end
-          hit.reason = "`" .. found .. "` is present but does not run (" .. first .. ")"
-        else
-          hit.path = found
+        -- Regular file with the executable bit (`test -f` follows symlinks, so shims count).
+        local r0 = rex.exec({ "test", "-f", candidate, "-a", "-x", candidate }, { timeout = 5 })
+        if r0 ~= nil and r0.ok then
+          local argv = { candidate }
+          append(argv, adapter.probe_args)
+          -- Lua reference, rex.exec: runs without a shell; non-zero exit is a result, check `ok`.
+          local r, err = rex.exec(argv, { timeout = 5 })
+          local reason
+          if r == nil then
+            reason = "`" .. candidate .. "` did not start: " .. tostring(err)
+          elseif not r.ok then
+            local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+            if #first > 90 then first = first:sub(1, 90) .. "..." end
+            reason = "`" .. candidate .. "` is present but does not run (" .. first .. ")"
+          else
+            hit.path, hit.reason = candidate, nil
+            break
+          end
+          hit.reason = hit.reason or reason
         end
+      end
+      if not hit.path and not hit.reason then
+        hit.reason = "`" .. adapter.binary .. "` not found"
       end
       cache[adapter.binary] = hit
     end
@@ -417,6 +460,10 @@ end
 
 local function remember(file)
   last_file = file
+  if file:find("[\r\n]") then
+    rex.log("warn", "rex-md: not recording a file name that contains a newline") -- Lua reference, rex.log
+    return
+  end
   -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
   local r = rex.exec({ "mkdir", "-p", state_dir() }, { timeout = 5 })
   local f = r and r.ok and io.open(state_dir() .. "/last", "w")
@@ -431,7 +478,7 @@ end
 
 -- Directory the picker searches and relative paths resolve against: the `root` setting, then the
 -- working directory of the program in the invoking pane (best effort, as the rdxt plugin does),
--- then the directory of the last opened file, then HOME.
+-- then the directory of the last opened file. There is no HOME fallback; nil means "ask for `root`".
 local function base_dir(ctx)
   if config.root then return config.root end
   if ctx.block_id ~= nil then
@@ -444,13 +491,18 @@ local function base_dir(ctx)
   end
   local last = read_last()
   if last then return M.dirname(last) end
-  return home()
+  return nil -- no safe default: scanning $HOME is slow and surprising
 end
 
+local NO_ROOT = "rex-md: cannot tell which directory to use. Set `root` in setup{}, or run from a pane "
+  .. "whose program has a working directory."
+
 local function absolute(path, ctx)
-  if path:sub(1, 2) == "~/" then return home() .. path:sub(2) end
+  path = M.expand_home(path, home())
   if path:sub(1, 1) == "/" then return path end
-  return base_dir(ctx) .. "/" .. path
+  local base = base_dir(ctx)
+  if not base then error(NO_ROOT, 0) end
+  return base .. "/" .. path
 end
 
 local function refuse_remote(ctx)
@@ -462,16 +514,25 @@ end
 
 local function list_markdown(ctx)
   local dir = base_dir(ctx)
+  if not dir then error(NO_ROOT, 0) end
+  if not test_path("-d", dir) then error("rex-md: directory does not exist: " .. dir, 0) end
   local probe = make_probe(config)
   local rg, why = probe({ binary = "rg", probe_args = { "--version" } })
   if not rg then error("rex-md: cannot list files without ripgrep: " .. tostring(why), 0) end
+  -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
+  -- still honours .gitignore, .ignore and hidden-file rules (see README).
   -- Lua reference, rex.exec with `cwd`
-  local r = rex.exec({ rg, "--files", "-g", config.glob }, { cwd = dir, timeout = 10 })
+  local r = rex.exec({ rg, "--files", "--follow", "-0", "-g", config.glob }, { cwd = dir, timeout = 10 })
   if r == nil or r.code == -1 or r.timed_out then
-    error("rex-md: listing files under " .. dir .. " failed", 0)
+    error("rex-md: listing files under " .. dir .. " failed or timed out (10s)", 0)
+  end
+  -- rg exits 1 when nothing matched and 2 on errors, which can still carry a partial list.
+  if r.code ~= 0 and r.code ~= 1 then
+    local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+    error("rex-md: rg failed under " .. dir .. ": " .. first, 0)
   end
   local files = {}
-  for line in r.stdout:gmatch("[^\r\n]+") do files[#files + 1] = line end
+  for name in r.stdout:gmatch("[^%z]+") do files[#files + 1] = name end
   if #files == 0 then
     error("rex-md: no files matching `" .. config.glob .. "` under " .. dir, 0)
   end
@@ -486,14 +547,19 @@ local function pick_file(ctx)
     items[i] = { id = dir .. "/" .. rel, title = M.basename(rel), subtitle = M.dirname(rel) ~= "." and M.dirname(rel) or nil,
                  icon = "document" }
   end
+  local title = "Open Markdown"
+  if #files > PICK_LIMIT then
+    title = "Open Markdown (first " .. PICK_LIMIT .. " of " .. #files .. "; narrow `glob` or `root`)"
+    rex.log("warn", "rex-md: picker shows the first " .. PICK_LIMIT .. " of " .. #files .. " files") -- Lua reference, rex.log
+  end
   -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id or nil.
-  return rex.ui.pick{ title = "Open Markdown", placeholder = "Filter files", items = items }
+  return rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
 end
 
 local function open_file(ctx, file, only)
-  if not file_readable(file) then
-    error("rex-md: cannot read " .. file, 0)
-  end
+  -- Any extension is allowed (a plan may be .txt or .markdown); only regular files are.
+  local bad = check_file(file)
+  if bad then error("rex-md: cannot read " .. file .. ": " .. bad, 0) end
   local result = M.resolve(config, make_probe(config), {
     file = file, has_font_family = mdfried_has_font_family(), only = only,
   })
@@ -514,6 +580,9 @@ local function open_file(ctx, file, only)
 
   remember(file)
   local notice = M.format_notice(result, file)
+  if file_is_large(file) then
+    notice = notice .. ". Warning: file is over " .. MAX_FILE_KB .. " KB, rendering may be slow"
+  end
   rex.log("info", notice) -- Lua reference, rex.log
   local out = {
     block_id = split.block_ids and split.block_ids[1], path = file, renderer = result.adapter,
