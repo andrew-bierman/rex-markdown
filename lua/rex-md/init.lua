@@ -1,0 +1,582 @@
+-- rex-md: read Markdown in a Rex split, using whichever renderer you have.
+--
+-- rex-md is an orchestration layer, not a renderer. It picks the first usable renderer from an
+-- ordered chain (rdxt, mddog, mdfried, glow, mdcat, bat, cat), builds its command line, and opens
+-- it in a split beside the current pane. See README.md for install and settings, and docs/DESIGN.md
+-- for the reasoning.
+--
+-- The file has two layers. The top half is pure Lua (settings, the adapter table, the command
+-- builder, renderer resolution) and never touches the global `rex`, so tests/core_test.lua runs it
+-- under a stock Lua 5.1. The bottom half is the thin Rex layer that registers actions. Nothing here
+-- calls a Rex API at load time (Rex docs, Configuration File, "Execution Model": load time has no
+-- client).
+--
+-- Rex docs referenced below are the llms-full dump at https://www.superlogical.com/rex/docs/ :
+--   Custom Actions            customize/actions.md
+--   Custom UI                 customize/custom-ui.md
+--   Lua reference             reference/lua.md
+--   Lua Scripts               automate/lua-scripts.md
+--   Configuration File        customize/config.md
+
+local M = {}
+
+-- Pure core -------------------------------------------------------------------------------------
+
+-- Every adapter is data. Flags are listed only where the tool's own --help documents them
+-- (captures in docs/DESIGN.md, "Renderer facts").
+--   binary            program name looked up on disk
+--   probe_args        cheap invocation used to prove the binary actually runs
+--   reload            "builtin": the renderer watches the file itself
+--                     "external": no reload of its own, wrap it in watchexec
+--   always_live       builtin reload that cannot be turned off
+--   reload_flags      flags that turn builtin reload on
+--   flags             always passed, before everything else
+--   idle_flags        passed only when no watchexec wrapper is in play (for example glow's pager)
+--   width_flag        flag taking a column count; width_zero says 0 is documented as valid
+--   theme_flag        flag taking a theme or style name
+--   needs_font_family mdfried blocks on an interactive font prompt without a configured font
+M.adapters = {
+  rdxt = {
+    binary = "rdxt", probe_args = { "--help" }, reload = "builtin", always_live = true,
+  },
+  mddog = {
+    binary = "mdd", probe_args = { "-V" }, reload = "builtin", always_live = true,
+  },
+  mdfried = {
+    binary = "mdfried", probe_args = { "-V" }, reload = "builtin", reload_flags = { "--watch" },
+    needs_font_family = true,
+  },
+  glow = {
+    binary = "glow", probe_args = { "--version" }, reload = "external", idle_flags = { "-p" },
+    width_flag = "-w", width_zero = true, theme_flag = "-s",
+  },
+  mdcat = {
+    binary = "mdcat", probe_args = { "-V" }, reload = "external", width_flag = "--columns",
+  },
+  bat = {
+    binary = "bat", probe_args = { "--version" }, reload = "external",
+    flags = { "--paging=never", "-l", "markdown" }, width_flag = "--terminal-width", theme_flag = "--theme",
+  },
+  cat = {
+    binary = "cat", probe_args = { "--version" }, reload = "external",
+  },
+}
+
+-- The watcher used for renderers without reload of their own.
+M.watcher = { binary = "watchexec", probe_args = { "--version" } }
+
+M.default_renderers = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }
+
+local function valid_names()
+  return table.concat(M.default_renderers, ", ")
+end
+
+local function copy_list(list)
+  local out = {}
+  for i, v in ipairs(list) do out[i] = v end
+  return out
+end
+
+local function append(list, items)
+  for _, v in ipairs(items or {}) do list[#list + 1] = v end
+end
+
+function M.dirname(path)
+  local dir = path:match("^(.*)/[^/]*$")
+  if dir == nil then return "." end
+  if dir == "" then return "/" end
+  return dir
+end
+
+function M.basename(path)
+  return path:match("([^/]+)$") or path
+end
+
+local function require_type(key, value, want)
+  if type(value) ~= want then
+    error("rex-md: setting `" .. key .. "` must be a " .. want .. ", got " .. type(value), 0)
+  end
+end
+
+-- Merge user settings over the defaults and validate them. Raises a readable error.
+function M.configure(user)
+  if user == nil then user = {} end
+  if type(user) ~= "table" then
+    error("rex-md: setup expects a table, got " .. type(user), 0)
+  end
+  local known = { renderers = true, width = true, theme = true, auto_reload = true, glob = true,
+                  root = true, path_search = true }
+  for key in pairs(user) do
+    if not known[key] then
+      error("rex-md: unknown setting `" .. tostring(key) .. "`. Known: auto_reload, glob, path_search, renderers, root, theme, width", 0)
+    end
+  end
+
+  local cfg = {
+    renderers = copy_list(M.default_renderers),
+    width = nil,
+    theme = nil,
+    auto_reload = true,
+    glob = "*.md",
+    root = nil,
+    path_search = {},
+  }
+
+  if user.renderers ~= nil then
+    require_type("renderers", user.renderers, "table")
+    if #user.renderers == 0 then error("rex-md: setting `renderers` must not be empty", 0) end
+    for _, name in ipairs(user.renderers) do
+      if type(name) ~= "string" or M.adapters[name] == nil then
+        error("rex-md: unknown renderer `" .. tostring(name) .. "`. Valid: " .. valid_names(), 0)
+      end
+    end
+    cfg.renderers = copy_list(user.renderers)
+  end
+  if user.width ~= nil then
+    require_type("width", user.width, "number")
+    if user.width < 0 or user.width % 1 ~= 0 then
+      error("rex-md: setting `width` must be a whole number of columns, 0 or more", 0)
+    end
+    cfg.width = user.width
+  end
+  if user.theme ~= nil then
+    require_type("theme", user.theme, "string")
+    cfg.theme = user.theme
+  end
+  if user.auto_reload ~= nil then
+    require_type("auto_reload", user.auto_reload, "boolean")
+    cfg.auto_reload = user.auto_reload
+  end
+  if user.glob ~= nil then
+    require_type("glob", user.glob, "string")
+    cfg.glob = user.glob
+  end
+  if user.root ~= nil then
+    require_type("root", user.root, "string")
+    cfg.root = user.root
+  end
+  if user.path_search ~= nil then
+    require_type("path_search", user.path_search, "table")
+    for _, dir in ipairs(user.path_search) do
+      if type(dir) ~= "string" then error("rex-md: setting `path_search` must be a list of strings", 0) end
+    end
+    cfg.path_search = copy_list(user.path_search)
+  end
+  return cfg
+end
+
+-- Plans and top-level docs first, then everything else, each group in byte order.
+function M.sort_files(files)
+  local function rank(path)
+    if not path:find("/", 1, true) or path:lower():find("plan", 1, true) then return 0 end
+    return 1
+  end
+  local out = copy_list(files)
+  table.sort(out, function(a, b)
+    local ra, rb = rank(a), rank(b)
+    if ra ~= rb then return ra < rb end
+    return a < b
+  end)
+  return out
+end
+
+-- Wrap a renderer command so the pane re-renders when the file changes. watchexec's own help
+-- advises watching the containing directory and filtering by file name, because some editors
+-- replace the file on save. A name with glob characters falls back to watching the file itself.
+local function watch_wrapper(watchexec, file)
+  local base = M.basename(file)
+  local argv = { watchexec }
+  if base:find("[%*%?%[%]{}!]") then
+    append(argv, { "-w", file })
+  else
+    append(argv, { "-W", M.dirname(file), "-f", base })
+  end
+  append(argv, { "--ignore-nothing", "-c", "-r", "--" })
+  return argv
+end
+
+-- Build the result for one adapter that is installed and usable.
+local function build(name, adapter, path, cfg, probe, file)
+  local flags = copy_list(adapter.flags or {})
+  local reload, via, note = false, nil, nil
+  local wrapper = nil
+
+  if adapter.reload == "builtin" then
+    if cfg.auto_reload then
+      append(flags, adapter.reload_flags)
+      reload, via = true, "built in"
+    elseif adapter.always_live then
+      reload, via = true, "built in"
+    end
+  else
+    local watchexec, why
+    if cfg.auto_reload then
+      watchexec, why = probe(M.watcher)
+    end
+    if watchexec then
+      wrapper = watch_wrapper(watchexec, file)
+      reload, via = true, "watchexec"
+    else
+      append(flags, adapter.idle_flags)
+      if cfg.auto_reload then
+        note = "reload is off: " .. name .. " cannot reload by itself and watchexec is unavailable ("
+          .. tostring(why or "not found") .. ")"
+      end
+    end
+  end
+
+  if cfg.width ~= nil and adapter.width_flag and (cfg.width > 0 or adapter.width_zero) then
+    append(flags, { adapter.width_flag, tostring(cfg.width) })
+  end
+  if cfg.theme ~= nil and adapter.theme_flag then
+    append(flags, { adapter.theme_flag, cfg.theme })
+  end
+
+  local argv = wrapper or {}
+  argv[#argv + 1] = path
+  append(argv, flags)
+  argv[#argv + 1] = file
+
+  return { ok = true, adapter = name, path = path, argv = argv, reload = reload, reload_via = via, reload_note = note }
+end
+
+-- Choose a renderer.
+--   cfg    result of M.configure
+--   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
+--   opts   file (absolute path), has_font_family (bool), only (renderer name to force)
+-- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
+-- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
+function M.resolve(cfg, probe, opts)
+  local chain = cfg.renderers
+  if opts.only ~= nil then
+    if M.adapters[opts.only] == nil then
+      error("rex-md: unknown renderer `" .. tostring(opts.only) .. "`. Valid: " .. valid_names(), 0)
+    end
+    chain = { opts.only }
+  end
+
+  local skipped = {}
+  for _, name in ipairs(chain) do
+    local adapter = M.adapters[name]
+    local path, reason
+    if adapter.needs_font_family and not opts.has_font_family then
+      reason = "mdfried asks for a header font on first run and would block the pane; set `font_family` in "
+        .. "~/.config/mdfried/config.toml (name must match `fc-list`)"
+    else
+      path, reason = probe(adapter)
+    end
+    if path then
+      local result = build(name, adapter, path, cfg, probe, opts.file)
+      result.skipped = skipped
+      return result
+    end
+    skipped[#skipped + 1] = { name = name, reason = reason or "unavailable" }
+  end
+  return { ok = false, skipped = skipped }
+end
+
+local function describe_skipped(skipped)
+  local parts = {}
+  for i, s in ipairs(skipped) do parts[i] = s.name .. " (" .. s.reason .. ")" end
+  return table.concat(parts, "; ")
+end
+
+function M.format_notice(result, file)
+  local msg = "rex-md: opened " .. M.basename(file) .. " with " .. result.adapter
+  if result.reload then
+    msg = msg .. ", reload on (" .. result.reload_via .. ")"
+  elseif result.reload_note then
+    msg = msg .. ". " .. result.reload_note
+  else
+    msg = msg .. ", reload off"
+  end
+  if #result.skipped > 0 then
+    msg = msg .. ". Skipped: " .. describe_skipped(result.skipped)
+  end
+  return msg
+end
+
+function M.format_failure(result, file)
+  return "rex-md: no usable renderer for " .. M.basename(file) .. ". Tried: " .. describe_skipped(result.skipped)
+end
+
+-- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
+function M.is_remote(ctx)
+  return type(ctx) == "table" and ctx.server ~= nil
+end
+
+-- Rex layer -------------------------------------------------------------------------------------
+-- Everything below needs the global `rex` and runs only inside an action's `run`.
+
+local TERMINAL = "com.superlogical.terminal"
+local SHELL = "com.superlogical.terminal.shell"
+local PICK_LIMIT = 2000 -- Custom UI, "Asking for a Choice": a pick takes at most 2,000 items
+
+local config = M.configure()
+local last_file = nil
+
+local function home()
+  return os.getenv("HOME") or ""
+end
+
+local function state_dir()
+  return home() .. "/.cache/rex-md"
+end
+
+local function file_readable(path)
+  local f = io.open(path, "r")
+  if not f then return false end
+  local _, err = f:read(0)
+  f:close()
+  return err == nil
+end
+
+local function read_first_line(path)
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local line = f:read("*l")
+  f:close()
+  return line
+end
+
+local function search_dirs(cfg)
+  local dirs, seen = {}, {}
+  local function add(dir)
+    if dir ~= "" and not seen[dir] then
+      seen[dir] = true
+      dirs[#dirs + 1] = dir
+    end
+  end
+  for _, d in ipairs(cfg.path_search) do add(d) end
+  -- mise installs are not on the server's PATH, so look at its shims explicitly.
+  add(home() .. "/.local/share/mise/shims")
+  add(home() .. "/.local/bin")
+  add(home() .. "/.cargo/bin")
+  for d in (os.getenv("PATH") or ""):gmatch("[^:]+") do add(d) end
+  add("/usr/local/bin")
+  add("/usr/bin")
+  add("/bin")
+  return dirs
+end
+
+-- A probe that finds a binary on disk and proves it runs. A mise shim can exist for a tool that has
+-- no active version; running it fails, and that is reported instead of opening a dead pane.
+local function make_probe(cfg)
+  local dirs = search_dirs(cfg)
+  local cache = {}
+  return function(adapter)
+    local hit = cache[adapter.binary]
+    if hit == nil then
+      hit = {}
+      local found
+      for _, dir in ipairs(dirs) do
+        local candidate = dir .. "/" .. adapter.binary
+        if file_readable(candidate) then found = candidate break end
+      end
+      if not found then
+        hit.reason = "`" .. adapter.binary .. "` not found"
+      else
+        local argv = { found }
+        append(argv, adapter.probe_args)
+        -- Lua reference, rex.exec: runs without a shell; non-zero exit is a result, check `ok`.
+        local r, err = rex.exec(argv, { timeout = 5 })
+        if r == nil then
+          hit.reason = "`" .. found .. "` did not start: " .. tostring(err)
+        elseif not r.ok then
+          local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+          hit.reason = "`" .. found .. "` is present but does not run (" .. first .. ")"
+        else
+          hit.path = found
+        end
+      end
+      cache[adapter.binary] = hit
+    end
+    return hit.path, hit.reason
+  end
+end
+
+local function mdfried_has_font_family()
+  local base = os.getenv("XDG_CONFIG_HOME") or (home() .. "/.config")
+  local f = io.open(base .. "/mdfried/config.toml", "r")
+  if not f then return false end
+  local text = f:read("*a")
+  f:close()
+  for line in text:gmatch("[^\r\n]+") do
+    if line:match("^%s*font_family%s*=") then return true end
+  end
+  return false
+end
+
+local function read_last()
+  if last_file then return last_file end
+  local line = read_first_line(state_dir() .. "/last")
+  if line and line ~= "" then last_file = line end
+  return last_file
+end
+
+local function remember(file)
+  last_file = file
+  -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
+  local r = rex.exec({ "mkdir", "-p", state_dir() }, { timeout = 5 })
+  local f = r and r.ok and io.open(state_dir() .. "/last", "w")
+  if not f then
+    -- Lua reference, rex.log
+    rex.log("warn", "rex-md: could not record the last file under " .. state_dir())
+    return
+  end
+  f:write(file, "\n")
+  f:close()
+end
+
+-- Directory the picker searches and relative paths resolve against: the `root` setting, then the
+-- working directory of the program in the invoking pane (best effort, as the rdxt plugin does),
+-- then the directory of the last opened file, then HOME.
+local function base_dir(ctx)
+  if config.root then return config.root end
+  if ctx.block_id ~= nil then
+    -- Lua reference, rex.block.call, terminal method `process`
+    local ok, info = pcall(rex.block.call, TERMINAL, "process", { block_id = ctx.block_id })
+    if ok and type(info) == "table" and type(info.foreground) == "table"
+      and type(info.foreground.cwd) == "string" and info.foreground.cwd ~= "" then
+      return info.foreground.cwd
+    end
+  end
+  local last = read_last()
+  if last then return M.dirname(last) end
+  return home()
+end
+
+local function absolute(path, ctx)
+  if path:sub(1, 2) == "~/" then return home() .. path:sub(2) end
+  if path:sub(1, 1) == "/" then return path end
+  return base_dir(ctx) .. "/" .. path
+end
+
+local function refuse_remote(ctx)
+  if M.is_remote(ctx) then
+    error("rex-md: documents on a remote Rex host are not supported yet; rex.exec and the renderers run "
+      .. "on the server machine. Run rex-md in a session on the machine that holds the file.", 0)
+  end
+end
+
+local function list_markdown(ctx)
+  local dir = base_dir(ctx)
+  local probe = make_probe(config)
+  local rg, why = probe({ binary = "rg", probe_args = { "--version" } })
+  if not rg then error("rex-md: cannot list files without ripgrep: " .. tostring(why), 0) end
+  -- Lua reference, rex.exec with `cwd`
+  local r = rex.exec({ rg, "--files", "-g", config.glob }, { cwd = dir, timeout = 10 })
+  if r == nil or r.code == -1 or r.timed_out then
+    error("rex-md: listing files under " .. dir .. " failed", 0)
+  end
+  local files = {}
+  for line in r.stdout:gmatch("[^\r\n]+") do files[#files + 1] = line end
+  if #files == 0 then
+    error("rex-md: no files matching `" .. config.glob .. "` under " .. dir, 0)
+  end
+  return dir, M.sort_files(files)
+end
+
+local function pick_file(ctx)
+  local dir, files = list_markdown(ctx)
+  local items = {}
+  for i = 1, math.min(#files, PICK_LIMIT) do
+    local rel = files[i]
+    items[i] = { id = dir .. "/" .. rel, title = M.basename(rel), subtitle = M.dirname(rel) ~= "." and M.dirname(rel) or nil,
+                 icon = "document" }
+  end
+  -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id or nil.
+  local choice = rex.ui.pick{ title = "Open Markdown", placeholder = "Filter files", items = items }
+  return choice
+end
+
+local function open_file(ctx, file, only)
+  refuse_remote(ctx)
+  if not file_readable(file) then
+    error("rex-md: cannot read " .. file, 0)
+  end
+  local result = M.resolve(config, make_probe(config), {
+    file = file, has_font_family = mdfried_has_font_family(), only = only,
+  })
+  if not result.ok then error(M.format_failure(result, file), 0) end
+
+  -- Lua reference, rex.session.new_split and rex.layout.block; Lua Scripts, "Example: Run Tests in a
+  -- Split". `shell = "none"` starts `command` directly, so every path is absolute. `exit.on_completion
+  -- = false` keeps the output after a one-shot renderer exits. `focus = false` leaves the invoking
+  -- pane focused. A nil anchor_id splits the focused block.
+  local split, err = rex.session.new_split{
+    anchor_id = ctx.block_id, direction = "horizontal", side = "after", ratio = 0.5, focus = false,
+    layout = rex.layout.block{
+      flavor = SHELL, label = "md",
+      options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
+    },
+  }
+  if err ~= nil then error("rex-md: could not open a split: " .. tostring(err), 0) end
+
+  remember(file)
+  local notice = M.format_notice(result, file)
+  rex.log("info", notice) -- Lua reference, rex.log
+  local out = {
+    block_id = split.block_ids and split.block_ids[1], path = file, renderer = result.adapter,
+    reload = result.reload, notice = notice,
+  }
+  if #result.skipped > 0 then out.skipped = describe_skipped(result.skipped) end
+  return out
+end
+
+local function register()
+  -- Custom Actions, "Defining an Action" and "Arguments". Action names allow lowercase letters,
+  -- digits and underscores; `args` makes `rex do md_open path=...` validate its arguments.
+  rex.action{
+    name = "md_open", title = "Markdown: Open File…", category = "Markdown",
+    description = "Open a Markdown file in a split beside this pane. With path=FILE it opens that file; without one it shows a picker.",
+    keywords = "markdown md read view preview plan docs",
+    args = { path = "string?", renderer = "string?" },
+    run = function(ctx, args)
+      refuse_remote(ctx)
+      local file
+      if args.path ~= nil then
+        file = absolute(args.path, ctx)
+      else
+        file = pick_file(ctx)
+        if file == nil then return end
+      end
+      return open_file(ctx, file, args.renderer)
+    end,
+  }
+
+  rex.action{
+    name = "md_pick", title = "Markdown: Pick File…", category = "Markdown",
+    description = "Choose one of this repository's Markdown files and open it in a split.",
+    keywords = "markdown md read view preview plan docs picker",
+    args = { renderer = "string?" },
+    run = function(ctx, args)
+      refuse_remote(ctx)
+      local file = pick_file(ctx)
+      if file == nil then return end
+      return open_file(ctx, file, args.renderer)
+    end,
+  }
+
+  rex.action{
+    name = "md_reopen", title = "Markdown: Reopen Last File", category = "Markdown",
+    description = "Open the most recently opened Markdown file again.",
+    keywords = "markdown md again last recent",
+    args = { renderer = "string?" },
+    run = function(ctx, args)
+      refuse_remote(ctx)
+      local file = read_last()
+      if not file then error("rex-md: no previous file. Run md_open or md_pick first.", 0) end
+      return open_file(ctx, file, args.renderer)
+    end,
+  }
+end
+
+-- Apply settings and register the actions. Call once from your init.lua: require("rex-md").setup{}
+function M.setup(user)
+  config = M.configure(user)
+  register()
+  return M
+end
+
+return M
