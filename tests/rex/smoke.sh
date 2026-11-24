@@ -182,7 +182,54 @@ else
   bad "exhausted chain" "$out"
 fi
 
+# 7b. Unsafe inputs: FIFO, directory, and a shell-hostile file name.
+before=$(block_count)
+mkfifo "$SCRATCH/fifo.md" 2>/dev/null
+out=$(timeout 40 bash -c "$(declare -f rexdo); SESSION=$SESSION SCRATCH=$SCRATCH; rexdo force md_open path=$SCRATCH/fifo.md")
+if echo "$out" | grep -q 'not a regular file' && [ "$(block_count)" -eq "$before" ]; then
+  ok "a FIFO is rejected without blocking"
+else
+  bad "fifo" "$out"
+fi
+rm -f "$SCRATCH/fifo.md"
+out=$(rexdo force md_open path="$SCRATCH")
+if echo "$out" | grep -q 'not a regular file' && [ "$(block_count)" -eq "$before" ]; then
+  ok "a directory is rejected"
+else
+  bad "directory" "$out"
+fi
+
+if [ -n "$WX_DIR" ]; then
+  INJ="$SCRATCH/inj"
+  rm -rf "$INJ"; mkdir -p "$INJ"
+  EVIL='a b;touch PWNED $(touch PWNED2).md'
+  printf '# evil\n' > "$INJ/$EVIL"
+  make_init inj "require('rex-md').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
+  out=$(rexdo inj md_open path="$INJ/$EVIL")
+  iblk=$(echo "$out" | block_from)
+  wait_for "$iblk" "FAKE-RENDERER" 10 >/dev/null
+  sleep 2
+  if [ -n "$iblk" ] && [ ! -e "$INJ/PWNED" ] && [ ! -e "$INJ/PWNED2" ] && ls "$INJ" | grep -q '^PWNED' ; then
+    bad "shell injection: side-effect file appeared" "$(ls "$INJ")"
+  elif [ -n "$iblk" ] && [ ! -e "$INJ/PWNED" ] && [ ! -e "$INJ/PWNED2" ] && [ ! -e "$SCRATCH/PWNED" ]; then
+    ok "file name with space, ; and \$() runs no side-effect command"
+  else
+    bad "shell injection" "$out | $(ls "$INJ")"
+  fi
+else
+  skp "shell-injection check (needs mise watchexec)"
+fi
+
+# 7c. A dead shim earlier in the search path must not hide a working binary later in it.
+mkdir -p "$SCRATCH/dead"
+printf '#!/bin/sh\necho "No version is set" >&2\nexit 1\n' > "$SCRATCH/dead/glow"
+chmod +x "$SCRATCH/dead/glow"
+make_init dead "require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$SCRATCH/dead\", \"$STUBS\" } }"
+out=$(rexdo dead md_open path="$SAMPLE")
+if echo "$out" | grep -q '"renderer":"glow"'; then ok "a dead shim before a working binary is skipped"; else bad "dead shim" "$out"; fi
+
 # 8. md_reopen: nothing recorded yet, then the last file after an open.
+before=$(block_count)
 rm -f "$HOME/.cache/rex-md/last"
 out=$(rexdo force md_reopen)
 if echo "$out" | grep -q 'no previous file' && [ "$(block_count)" -eq "$before" ]; then

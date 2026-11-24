@@ -63,7 +63,7 @@ local FILE = "/work/docs/PLAN.md"
 
 test("configure{} yields documented defaults and the default chain order", function()
   local cfg = M.configure()
-  eq(cfg.renderers, { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" })
+  eq(cfg.renderers, { "glow", "mdfried", "mdcat", "bat", "cat" })
   eq(cfg.auto_reload, true)
   eq(cfg.glob, "*.md")
   eq(cfg.width, nil)
@@ -78,7 +78,7 @@ end)
 
 test("configure does not mutate the defaults between calls", function()
   M.configure({ renderers = { "bat" } })
-  eq(M.configure().renderers[1], "rdxt")
+  eq(M.configure().renderers[1], "glow")
 end)
 
 test("unknown renderer name raises and names it and the valid names", function()
@@ -122,8 +122,8 @@ end)
 test("glow with reload runs under watchexec and without the pager flag", function()
   local cfg = M.configure({ renderers = { "glow" } })
   local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
-  eq(r.argv, { "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--ignore-nothing",
-    "-c", "-r", "--", "/bin/glow", FILE })
+  eq(r.argv, { "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--shell=none",
+    "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
   eq(r.reload, true)
 end)
 
@@ -193,10 +193,10 @@ test("every renderer missing: skip list covers every adapter in chain order, not
   local cfg = M.configure()
   local r = M.resolve(cfg, probe_from({}), { file = FILE, has_font_family = true })
   assert(not r.ok)
-  eq(#r.skipped, 7)
+  eq(#r.skipped, 5)
   local names = {}
   for i, s in ipairs(r.skipped) do names[i] = s.name end
-  eq(names, { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" })
+  eq(names, { "glow", "mdfried", "mdcat", "bat", "cat" })
 end)
 
 test("a path with spaces stays one argv element, also inside the watchexec wrapper", function()
@@ -248,7 +248,7 @@ end)
 test("a file name with glob characters is watched directly instead of through a filter", function()
   local file = "/work/notes[1].md"
   local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), { file = file })
-  eq(r.argv, { "/bin/watchexec", "-w", file, "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
+  eq(r.argv, { "/bin/watchexec", "-w", file, "--shell=none", "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
 end)
 
 test("the notice names the renderer, reload state and every skip", function()
@@ -274,6 +274,42 @@ end)
 test("an action context with a server is remote", function()
   eq(M.is_remote({ server = "mac-mini" }), true)
   eq(M.is_remote({ session_id = "s" }), false)
+end)
+
+test("watchexec always gets --shell=none before -- so file names are never shell-parsed", function()
+  local file = "/work/a b;touch PWNED $(touch PWNED2).md"
+  local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), { file = file })
+  local shell_at, dash_at
+  for i, v in ipairs(r.argv) do
+    if v == "--shell=none" then shell_at = i end
+    if v == "--" and not dash_at then dash_at = i end
+  end
+  assert(shell_at and dash_at and shell_at < dash_at, table.concat(r.argv, " | "))
+  eq(r.argv[#r.argv], file)
+end)
+
+test("cat probes with a portable argument, not --version", function()
+  eq(M.adapters.cat.probe_args, { "/dev/null" })
+end)
+
+test("rdxt and mddog are opt-in but still valid and forceable", function()
+  local r = M.resolve(M.configure({ renderers = { "rdxt", "glow" } }), probe_from(ALL), { file = FILE })
+  eq(r.adapter, "rdxt")
+  eq(M.resolve(M.configure(), probe_from(ALL), { file = FILE, only = "mddog" }).adapter, "mddog")
+end)
+
+test("expand_home handles ~, ~/x and leaves other paths alone", function()
+  eq(M.expand_home("~", "/h"), "/h")
+  eq(M.expand_home("~/x", "/h"), "/h/x")
+  eq(M.expand_home("/a/~", "/h"), "/a/~")
+  eq(M.expand_home("~bob/x", "/h"), "~bob/x")
+end)
+
+test("root and path_search expand ~, and a relative root is rejected", function()
+  local home = os.getenv("HOME") or ""
+  eq(M.configure({ root = "~/x" }).root, home .. "/x")
+  eq(M.configure({ path_search = { "~/bin" } }).path_search, { home .. "/bin" })
+  raises(function() M.configure({ root = "docs" }) end, "root")
 end)
 
 -- File ordering ---------------------------------------------------------------
