@@ -26,7 +26,7 @@ same lines with every setting listed. `require` itself comes from Rex ([Configur
 Configuration"](https://www.superlogical.com/rex/docs/customize/config.md)); the `package.path` line is needed
 only because the module lives outside your config directory.
 
-You also need at least one renderer. `cat` is always present, so something always opens.
+You also need at least one renderer. `cat` is on every Unix; it is probed by reading `/dev/null`, not `--version`, which BSD and macOS `cat` lack. Only GNU coreutils `cat` was checked here.
 
 ## Actions
 
@@ -55,13 +55,13 @@ All optional. `setup{}` rejects unknown keys and wrong types with an error that 
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `renderers` | `{ "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }` | Ordered chain. Your list replaces it. The first renderer that is installed and runs is used. |
+| `renderers` | `{ "glow", "mdfried", "mdcat", "bat", "cat" }` | Ordered chain. Your list replaces it. The first renderer that is installed and runs is used. `rdxt` and `mddog` are valid but opt-in, because neither was ever run here; add them to the list or force one with `renderer=NAME`. |
 | `auto_reload` | `true` | Re-render when the file changes. See [Reload](#reload). |
-| `glob` | `"*.md"` | Passed to `rg --files -g` for the picker. |
-| `root` | unset | Directory the picker searches. Default: the working directory of the program in the invoking pane, then the directory of the last opened file, then `$HOME`. |
+| `glob` | `"*.md"` | Passed to `rg --files --follow -g` for the picker. Symlinked files are listed; `.gitignore`, `.ignore` and hidden files and directories are skipped (ripgrep defaults). The picker shows at most 2000 files and says so in its title when more match. |
+| `root` | unset | Directory the picker searches. Default: the working directory of the program in the invoking pane, then the directory of the last opened file. There is no `$HOME` fallback: with none of those, the picker asks you to set `root`. Must be absolute or start with `~`. |
 | `width` | unset | Columns. Passed only to a renderer whose `--help` documents a width flag: `glow -w`, `mdcat --columns`, `bat --terminal-width`. Ignored by `rdxt`, `mddog` and `mdfried`. `width = 0` reaches `glow` only, where it means "no wrapping". |
 | `theme` | unset | Style name. Passed only to `glow -s` and `bat --theme`. `mdfried` reads its own config file. |
-| `path_search` | `{}` | Extra directories searched first for renderer binaries. |
+| `path_search` | `{}` | Extra directories searched first for renderer binaries. A leading `~` is expanded. |
 
 Binaries are found in `path_search`, `~/.local/share/mise/shims`, `~/.local/bin`, `~/.cargo/bin`, the Rex
 server's `PATH`, then `/usr/local/bin`, `/usr/bin` and `/bin`. The server's `PATH` usually lacks tools
@@ -101,7 +101,8 @@ Set `auto_reload = false` to skip the watcher on purpose.
 - **Local only.** The actions refuse when run against another Rex server, because the file listing, the
   renderers and the state file all live on the server's machine.
 - **One split per call.** Opening a second file leaves the first pane open. Close it yourself.
-- **The picker does not list gitignored files** because it uses `rg --files`. Open those with `path=`.
+- **The picker does not list gitignored or hidden files** because it uses `rg --files`. Open those with `path=`.
+- **Only regular files open.** Directories, pipes and sockets are refused. Any extension is accepted by `path=`. Files over 5 MB open with a warning; huge-file behaviour (render time, re-render cost) is UNTESTED.
 - **The pane width is not known to the server.** In a session with no window attached, a terminal reports
   80x24, so `width` should be set explicitly if a renderer wraps badly.
 - **Graphics renderers are unproven here.** Rex's terminal answers kitty graphics queries, but whether your
@@ -118,7 +119,7 @@ throwaway session labelled `spike-rex-md`, or by `tests/core_test.lua`. Everythi
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
-| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering | Verified | `tests/core_test.lua` (31 tests, pure Lua 5.1 and LuaJIT) |
+| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering | Verified | `tests/core_test.lua` (36 tests, pure Lua 5.1 and LuaJIT) |
 | Module loads with `rex config check`, registers three actions, no warnings | Verified | smoke test |
 | `md_open path=...` opens exactly one split, which runs the chosen renderer | Verified | smoke test, with a stub renderer and real `glow` |
 | The invoking pane keeps focus; the split is horizontal at ratio 0.5 | Verified | smoke test, `rex session inspect` |
