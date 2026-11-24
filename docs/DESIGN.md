@@ -54,6 +54,7 @@ under a stock Lua 5.1. The bottom half registers the actions and is the only cod
   Confirmed: appending to a file, and replacing it by rename, both re-render within 10 seconds.
 - **`glow` is a pager only when nothing watches it.** Under `watchexec` it runs as `glow FILE` so the restart
   re-renders cleanly. Without reload it runs `glow -p FILE`.
+- **watchexec runs with `--shell=none`.** By default it joins the command into one string and runs it through a shell, so a file named `a;touch x.md` executed code (reproduced with watchexec 2.8.0). With `--shell=none` each argv element goes to execvp. A smoke case covers it.
 - **Absolute binary paths, no shell.** The pane runs with `shell = "none"`, so `PATH` is the server's, which
   lacks mise installs. Binaries are found by looking in the `path_search` setting, the mise shims directory,
   `~/.local/bin`, `~/.cargo/bin`, the server `PATH`, and the usual system directories, using `io.open` and
@@ -85,7 +86,7 @@ rejected and why.
 | `mdcat` | Text renderer | Renders in a pane (confirmed); detects the terminal as plain ANSI inside Rex, so no images. No reload, so it is wrapped in `watchexec`. |
 | `bat` | Last-resort raw Markdown with syntax highlighting | Not a renderer. Only there so something opens. |
 | `watchexec` | Reload for renderers without it | Confirmed inside a Rex pane. Installable with `mise`. Replaces a hand-rolled `inotifywait` loop. |
-| `rdxt` (travelingflwr/rex-doc) | First in the default chain as an optional adapter | Go TUI reader with 400 ms poll reload (source), Linux builds exist. Not installed or run here. |
+| `rdxt` (travelingflwr/rex-doc) | Optional adapter, opt-in (not in the default chain) | Go TUI reader with 400 ms poll reload (source), Linux builds exist. Not installed or run here. |
 | `mddog` (`mdd`, qu8n/mddog) | Optional adapter | Rust viewer drawing kitty-graphics tiles with notify-based reload (source), and its UAT doc lists Rex as working. Appearance and reload are untested here. Pin the `v1.4.0` tag in mise: `@latest` resolved 1.3.0 with no Linux asset. |
 | `rex.ui.pick`, `rex.exec` | Picker and file listing | Built into Rex. No custom UI, no shell scripts. |
 | `rg` | File listing for the picker | Respects `.gitignore`, fast, already a dependency of most setups. |
@@ -114,7 +115,7 @@ your `init.lua`; `rdxt setup` does. It can use `rdxt` as its first renderer, so 
 
 ## Renderer facts used by the adapters
 
-Flags below are copied from each tool's `--help`; nothing is passed that a help page does not list.
+Flags below come from each tool's `--help`, read through `mise x` (the shims on the shared PATH have no active version), for glow, mdfried, mdcat, bat and mddog. The `rdxt` row is source only, not run: `rdxt` is not installed here, so its command shape, probe and version come from its source and README.
 
 | Renderer | Command shapes | Notes |
 | --- | --- | --- |
@@ -123,8 +124,8 @@ Flags below are copied from each tool's `--help`; nothing is passed that a help 
 | mdcat 2.7.1 | `mdcat [--columns N] FILE` | No theme flag. |
 | bat 0.26.1 | `bat --paging=never -l markdown [--terminal-width N] [--theme T] FILE` | |
 | mddog 1.4.0 | `mdd FILE` | `--help` lists only `-h` and `-V`, so width and theme are ignored. |
-| rdxt 0.4.2 | `rdxt FILE` | `-w` exists only in its `--print` mode, so width is ignored. |
-| cat | `cat FILE` | Always present. Exists so something opens. |
+| rdxt 0.4.2 (source only, not run) | `rdxt FILE` | From the README and source. `-w` exists only in its `--print` mode, so width is ignored. Opt-in, not in the default chain. |
+| cat | `cat FILE` | Last resort so something opens. Probed with `cat /dev/null` because BSD, macOS and busybox cat have no `--version`. |
 
 ## Split recipe (confirmed)
 
