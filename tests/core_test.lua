@@ -1,0 +1,297 @@
+-- Pure-Lua tests for the rex-md core: config merge, adapter table, command builder
+-- and renderer resolution. No Rex server is involved.
+--
+-- Run from anywhere:  lua5.1 tests/core_test.lua   (LuaJIT works too)
+
+local here = (arg and arg[0] or ""):match("^(.*)/tests/[^/]*$") or "."
+package.path = here .. "/lua/?.lua;" .. here .. "/lua/?/init.lua;" .. package.path
+local M = require("rex-md")
+
+local failures, total = 0, 0
+
+local function test(name, fn)
+  total = total + 1
+  local ok, err = pcall(fn)
+  if ok then
+    print("ok   " .. name)
+  else
+    failures = failures + 1
+    print("FAIL " .. name .. "\n     " .. tostring(err))
+  end
+end
+
+local function eq(got, want, label)
+  if type(want) == "table" then
+    assert(type(got) == "table", (label or "value") .. ": expected a table, got " .. type(got))
+    assert(#got == #want, (label or "value") .. ": length " .. #got .. " ~= " .. #want
+      .. "\n  got:  " .. table.concat(got, " | ") .. "\n  want: " .. table.concat(want, " | "))
+    for i = 1, #want do eq(got[i], want[i], (label or "value") .. "[" .. i .. "]") end
+  else
+    assert(got == want, (label or "value") .. ": expected " .. tostring(want) .. ", got " .. tostring(got))
+  end
+end
+
+local function raises(fn, pattern)
+  local ok, err = pcall(fn)
+  assert(not ok, "expected an error")
+  assert(tostring(err):find(pattern, 1, true), "error " .. tostring(err) .. " does not mention " .. pattern)
+end
+
+-- A probe backed by a table of binary name -> absolute path.
+local function probe_from(found)
+  return function(adapter)
+    local p = found[adapter.binary]
+    if p then return p end
+    return nil, "`" .. adapter.binary .. "` not found"
+  end
+end
+
+local ALL = {
+  rdxt = "/bin/rdxt", mdd = "/bin/mdd", mdfried = "/bin/mdfried", glow = "/bin/glow",
+  mdcat = "/bin/mdcat", bat = "/bin/bat", cat = "/bin/cat", watchexec = "/bin/watchexec",
+}
+local function without(t, ...)
+  local c = {}
+  for k, v in pairs(t) do c[k] = v end
+  for _, k in ipairs({ ... }) do c[k] = nil end
+  return c
+end
+
+local FILE = "/work/docs/PLAN.md"
+
+-- Config -------------------------------------------------------------------
+
+test("configure{} yields documented defaults and the default chain order", function()
+  local cfg = M.configure()
+  eq(cfg.renderers, { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" })
+  eq(cfg.auto_reload, true)
+  eq(cfg.glob, "*.md")
+  eq(cfg.width, nil)
+  eq(cfg.theme, nil)
+  eq(cfg.root, nil)
+  eq(#cfg.path_search, 0)
+end)
+
+test("a user renderers list replaces the chain, it does not append", function()
+  eq(M.configure({ renderers = { "glow", "bat" } }).renderers, { "glow", "bat" })
+end)
+
+test("configure does not mutate the defaults between calls", function()
+  M.configure({ renderers = { "bat" } })
+  eq(M.configure().renderers[1], "rdxt")
+end)
+
+test("unknown renderer name raises and names it and the valid names", function()
+  local ok, err = pcall(M.configure, { renderers = { "nope" } })
+  assert(not ok)
+  assert(tostring(err):find("nope", 1, true), err)
+  assert(tostring(err):find("glow", 1, true), err)
+  assert(tostring(err):find("mdfried", 1, true), err)
+end)
+
+test("auto_reload of the wrong type raises a type error naming the key", function()
+  raises(function() M.configure({ auto_reload = "yes" }) end, "auto_reload")
+end)
+
+test("unknown setting raises and names it", function()
+  raises(function() M.configure({ widht = 80 }) end, "widht")
+end)
+
+test("width 0 and nil are distinct, negative or fractional width is rejected", function()
+  eq(M.configure({ width = 0 }).width, 0)
+  eq(M.configure({}).width, nil)
+  raises(function() M.configure({ width = -1 }) end, "width")
+  raises(function() M.configure({ width = 80.5 }) end, "width")
+end)
+
+test("setup argument must be a table", function()
+  raises(function() M.configure("glow") end, "table")
+end)
+
+-- Builder and resolution -----------------------------------------------------
+
+test("glow without reload runs as a pager", function()
+  local cfg = M.configure({ renderers = { "glow" }, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "glow")
+  eq(r.argv, { "/bin/glow", "-p", FILE })
+  eq(r.reload, false)
+end)
+
+test("glow with reload runs under watchexec and without the pager flag", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  eq(r.argv, { "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--ignore-nothing",
+    "-c", "-r", "--", "/bin/glow", FILE })
+  eq(r.reload, true)
+end)
+
+test("mdfried reloads by itself with --watch and gets no watchexec wrapper", function()
+  local cfg = M.configure({ renderers = { "mdfried" } })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, has_font_family = true })
+  eq(r.argv, { "/bin/mdfried", "--watch", FILE })
+  eq(r.reload, true)
+end)
+
+test("mdfried without auto_reload gets no --watch", function()
+  local cfg = M.configure({ renderers = { "mdfried" }, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, has_font_family = true })
+  eq(r.argv, { "/bin/mdfried", FILE })
+  eq(r.reload, false)
+end)
+
+test("renderer without reload and no watchexec opens without a wrapper and says reload is off", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  local r = M.resolve(cfg, probe_from(without(ALL, "watchexec")), { file = FILE })
+  assert(r.ok)
+  eq(r.argv, { "/bin/glow", "-p", FILE })
+  eq(r.reload, false)
+  assert(r.reload_note and r.reload_note:find("watchexec", 1, true), tostring(r.reload_note))
+end)
+
+test("mdfried first but no font_family is skipped with a reason naming font_family", function()
+  local cfg = M.configure({ renderers = { "mdfried", "glow" }, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, has_font_family = false })
+  eq(r.adapter, "glow")
+  eq(#r.skipped, 1)
+  eq(r.skipped[1].name, "mdfried")
+  assert(r.skipped[1].reason:find("font_family", 1, true), r.skipped[1].reason)
+end)
+
+test("width is passed only where a width flag is documented", function()
+  local cfg = M.configure({ renderers = { "glow", "mdcat", "bat", "mddog", "rdxt" }, width = 100, auto_reload = false })
+  local function run(name, found)
+    local c = M.configure({ renderers = { name }, width = 100, auto_reload = false })
+    return M.resolve(c, probe_from(found or ALL), { file = FILE })
+  end
+  eq(run("glow").argv, { "/bin/glow", "-p", "-w", "100", FILE })
+  eq(run("mdcat").argv, { "/bin/mdcat", "--columns", "100", FILE })
+  eq(run("bat").argv, { "/bin/bat", "--paging=never", "-l", "markdown", "--terminal-width", "100", FILE })
+  eq(run("mddog").argv, { "/bin/mdd", FILE })
+  eq(run("rdxt").argv, { "/bin/rdxt", FILE })
+  assert(cfg)
+end)
+
+test("width 0 reaches glow (documented as no wrapping) but is dropped for mdcat", function()
+  local g = M.resolve(M.configure({ renderers = { "glow" }, width = 0, auto_reload = false }), probe_from(ALL), { file = FILE })
+  eq(g.argv, { "/bin/glow", "-p", "-w", "0", FILE })
+  local m = M.resolve(M.configure({ renderers = { "mdcat" }, width = 0, auto_reload = false }), probe_from(ALL), { file = FILE })
+  eq(m.argv, { "/bin/mdcat", FILE })
+end)
+
+test("theme goes to glow and bat only", function()
+  local g = M.resolve(M.configure({ renderers = { "glow" }, theme = "dracula", auto_reload = false }), probe_from(ALL), { file = FILE })
+  eq(g.argv, { "/bin/glow", "-p", "-s", "dracula", FILE })
+  local b = M.resolve(M.configure({ renderers = { "bat" }, theme = "ansi", auto_reload = false }), probe_from(ALL), { file = FILE })
+  eq(b.argv, { "/bin/bat", "--paging=never", "-l", "markdown", "--theme", "ansi", FILE })
+  local c = M.resolve(M.configure({ renderers = { "mdcat" }, theme = "ansi", auto_reload = false }), probe_from(ALL), { file = FILE })
+  eq(c.argv, { "/bin/mdcat", FILE })
+end)
+
+test("every renderer missing: skip list covers every adapter in chain order, nothing chosen", function()
+  local cfg = M.configure()
+  local r = M.resolve(cfg, probe_from({}), { file = FILE, has_font_family = true })
+  assert(not r.ok)
+  eq(#r.skipped, 7)
+  local names = {}
+  for i, s in ipairs(r.skipped) do names[i] = s.name end
+  eq(names, { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" })
+end)
+
+test("a path with spaces stays one argv element, also inside the watchexec wrapper", function()
+  local file = "/work/my docs/Read Me.md"
+  local cfg = M.configure({ renderers = { "glow" } })
+  local r = M.resolve(cfg, probe_from(ALL), { file = file })
+  eq(r.argv[3], "/work/my docs")
+  eq(r.argv[5], "Read Me.md")
+  eq(r.argv[#r.argv], file)
+  local p = M.resolve(M.configure({ renderers = { "glow" }, auto_reload = false }), probe_from(ALL), { file = file })
+  eq(p.argv, { "/bin/glow", "-p", file })
+end)
+
+test("the first usable renderer in the chain wins and earlier skips are reported in order", function()
+  local cfg = M.configure({ renderers = { "rdxt", "mddog", "glow" }, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(without(ALL, "rdxt", "mdd")), { file = FILE })
+  eq(r.adapter, "glow")
+  eq(r.skipped[1].name, "rdxt")
+  eq(r.skipped[2].name, "mddog")
+end)
+
+test("a forced renderer is used alone and never falls back", function()
+  local cfg = M.configure()
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, only = "bat" })
+  eq(r.adapter, "bat")
+  eq(#r.skipped, 0)
+  local miss = M.resolve(cfg, probe_from(without(ALL, "bat")), { file = FILE, only = "bat" })
+  assert(not miss.ok)
+  eq(#miss.skipped, 1)
+end)
+
+test("forcing an unknown renderer raises and names the valid ones", function()
+  local cfg = M.configure()
+  local ok, err = pcall(M.resolve, cfg, probe_from(ALL), { file = FILE, only = "nope" })
+  assert(not ok)
+  assert(tostring(err):find("nope", 1, true) and tostring(err):find("glow", 1, true), err)
+end)
+
+test("a renderer outside the user's chain can still be forced", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  eq(M.resolve(cfg, probe_from(ALL), { file = FILE, only = "cat", }).adapter, "cat")
+end)
+
+test("rdxt and mddog are always live, so they report reload on", function()
+  local r = M.resolve(M.configure({ renderers = { "rdxt" } }), probe_from(ALL), { file = FILE })
+  eq(r.reload, true)
+end)
+
+test("a file name with glob characters is watched directly instead of through a filter", function()
+  local file = "/work/notes[1].md"
+  local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), { file = file })
+  eq(r.argv, { "/bin/watchexec", "-w", file, "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
+end)
+
+test("the notice names the renderer, reload state and every skip", function()
+  local cfg = M.configure({ renderers = { "rdxt", "glow" } })
+  local r = M.resolve(cfg, probe_from(without(ALL, "rdxt")), { file = FILE })
+  local notice = M.format_notice(r, FILE)
+  assert(notice:find("PLAN.md", 1, true) and notice:find("glow", 1, true), notice)
+  assert(notice:find("reload on (watchexec)", 1, true), notice)
+  assert(notice:find("rdxt (`rdxt` not found)", 1, true), notice)
+end)
+
+test("the notice says reload is off and why when watchexec is missing", function()
+  local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(without(ALL, "watchexec")), { file = FILE })
+  assert(M.format_notice(r, FILE):find("reload is off", 1, true))
+end)
+
+test("the failure message lists every renderer tried", function()
+  local r = M.resolve(M.configure({ renderers = { "rdxt", "glow" } }), probe_from({}), { file = FILE })
+  local msg = M.format_failure(r, FILE)
+  assert(msg:find("rdxt", 1, true) and msg:find("glow", 1, true), msg)
+end)
+
+test("an action context with a server is remote", function()
+  eq(M.is_remote({ server = "mac-mini" }), true)
+  eq(M.is_remote({ session_id = "s" }), false)
+end)
+
+-- File ordering ---------------------------------------------------------------
+
+test("sort_files puts plans and top-level docs first, then the rest alphabetically", function()
+  local sorted = M.sort_files({
+    "src/zeta/notes.md", "docs/PLAN.md", "README.md", "AGENTS.md", "docs/design.md", "src/alpha/notes.md",
+  })
+  eq(sorted, { "AGENTS.md", "README.md", "docs/PLAN.md", "docs/design.md", "src/alpha/notes.md", "src/zeta/notes.md" })
+end)
+
+-- Small helpers ---------------------------------------------------------------
+
+test("dirname and basename split on the last slash", function()
+  eq(M.dirname("/a/b/c.md"), "/a/b")
+  eq(M.dirname("/c.md"), "/")
+  eq(M.basename("/a/b/c.md"), "c.md")
+end)
+
+print(string.format("\n%d tests, %d failed", total, failures))
+os.exit(failures == 0 and 0 or 1)
