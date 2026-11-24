@@ -487,12 +487,10 @@ local function pick_file(ctx)
                  icon = "document" }
   end
   -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id or nil.
-  local choice = rex.ui.pick{ title = "Open Markdown", placeholder = "Filter files", items = items }
-  return choice
+  return rex.ui.pick{ title = "Open Markdown", placeholder = "Filter files", items = items }
 end
 
 local function open_file(ctx, file, only)
-  refuse_remote(ctx)
   if not file_readable(file) then
     error("rex-md: cannot read " .. file, 0)
   end
