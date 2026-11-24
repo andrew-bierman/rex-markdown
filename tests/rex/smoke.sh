@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Smoke tests for rex-md against a real Rex server, in a throwaway session labelled spike-rex-md.
+#
+#   tests/rex/smoke.sh
+#
+# What it touches: a new session it creates and kills itself, scratch files under
+# ~/.cache/rex-md/smoke, and ~/.cache/rex-md/last (rex-md's own state file). It never reads or
+# writes ~/.config/rex, never uses /tmp, and never touches any session it did not create.
+#
+# Needs: rex, mise (for a working watchexec), glow. Checks that need a missing tool are skipped
+# and reported as SKIP, never counted as passes.
+
+set -u
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+SCRATCH="$HOME/.cache/rex-md/smoke"
+LABEL="spike-rex-md"
+export TMPDIR="$SCRATCH/tmp"
+mkdir -p "$SCRATCH/stubs" "$TMPDIR"
+
+pass=0 fail=0 skip=0
+ok()   { pass=$((pass + 1)); echo "ok   $1"; }
+bad()  { fail=$((fail + 1)); echo "FAIL $1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
+skp()  { skip=$((skip + 1)); echo "SKIP $1"; }
+
+SESSION=""
+cleanup() {
+  [ -n "$SESSION" ] && rex session kill "$SESSION" >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+SESSION=$(rex session new "$LABEL" --keep-open --json | sed -n 's/.*"session_id": "\([^"]*\)".*/\1/p' | head -n 1)
+if [ -z "$SESSION" ]; then echo "could not create a throwaway session"; exit 2; fi
+echo "session $SESSION ($LABEL)"
+INITIAL_BLOCK=$(rex block ls -s "$SESSION" -q --short=false | head -n 1)
+
+# Stub renderers: fake-renderer.sh answers the version probe and prints its argv and the file state.
+ln -sf "$REPO/tests/rex/fake-renderer.sh" "$SCRATCH/stubs/glow"
+ln -sf "$REPO/tests/rex/fake-renderer.sh" "$SCRATCH/stubs/cat-stub"
+printf '#!/bin/sh\necho "broken stub" >&2\nexit 1\n' > "$SCRATCH/stubs/mdd"
+chmod +x "$SCRATCH/stubs/mdd"
+
+# A working watchexec: the mise shim on PATH may have no active version, so use the install itself.
+WX_DIR=""
+if WX_BIN=$(mise which --tool=watchexec@2.8.0 watchexec 2>/dev/null) && [ -x "$WX_BIN" ]; then
+  WX_DIR=$(dirname "$WX_BIN")
+fi
+
+SAMPLE="$SCRATCH/sample.md"
+printf '# Sample heading\n\nfirst line\n' > "$SAMPLE"
+
+# make_init NAME LUA_SETUP_BODY  -> writes $SCRATCH/NAME.lua that loads the module from this checkout.
+make_init() {
+  cat > "$SCRATCH/$1.lua" <<EOF
+package.path = "$REPO/lua/?.lua;$REPO/lua/?/init.lua;" .. package.path
+$2
+EOF
+}
+
+rexdo() { # rexdo INIT ACTION [k=v...] -> prints the action output (stdout and stderr)
+  local init=$1 action=$2; shift 2
+  rex do -s "$SESSION" "$SCRATCH/$init.lua" --action "$action" "$@" 2>&1
+}
+block_count() { rex block ls -s "$SESSION" -q | wc -l; }
+block_from() { sed -n 's/.*"block_id":"\([^"]*\)".*/\1/p' | head -n 1; }
+capture() { rex block capture -s "$SESSION" -b "$1" --trim 2>&1; }
+wait_for() { # wait_for BLOCK PATTERN SECONDS
+  local i
+  for i in $(seq 1 "$3"); do
+    capture "$1" | tr -d '\n' | grep -qF -- "$2" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+STUBS="$SCRATCH/stubs"
+WXPATH="\"$STUBS\""
+[ -n "$WX_DIR" ] && WXPATH="\"$STUBS\", \"$WX_DIR\""
+
+# 1. The module loads in a config without calling any Rex API at load time.
+make_init cfg "require('rex-md').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
+out=$(rex config check "$SCRATCH/cfg.lua" 2>&1); code=$?
+if [ $code -eq 0 ] && echo "$out" | grep -q "actions: 3" && ! echo "$out" | grep -qi "warn"; then
+  ok "rex config check passes and the module registers 3 actions"
+else
+  bad "rex config check" "$out"
+fi
+
+# 2. md_open with a path opens a split that runs the chosen renderer with the argv rex-md built.
+before=$(block_count)
+out=$(rexdo cfg md_open path="$SAMPLE")
+blk=$(echo "$out" | block_from)
+if [ -n "$blk" ] && [ "$(block_count)" -eq $((before + 1)) ]; then
+  ok "md_open path=... opens exactly one new block"
+else
+  bad "md_open path=..." "$out"
+fi
+if [ -n "$WX_DIR" ]; then
+  # watchexec prints "[Running: COMMAND]" itself, and the stub echoes the argv it was given.
+  wait_for "$blk" "[Running: $STUBS/glow $SAMPLE]" 10 && wait_for "$blk" "FAKE-RENDERER name=glow argv=$SAMPLE" 1 \
+    && ok "pane shows watchexec running the stub glow on the file, without the pager flag" \
+    || bad "pane argv under watchexec" "$(capture "$blk")"
+else
+  skp "watchexec 2.8.0 not installed via mise; wrapper and reload checks skipped"
+fi
+
+# 3. Reload: appending to the file re-runs the renderer in the pane within 10 seconds.
+if [ -n "$WX_DIR" ]; then
+  echo "appended line" >> "$SAMPLE"
+  wait_for "$blk" "last=appended line" 10 \
+    && ok "append is picked up by the watcher within 10s" \
+    || bad "reload after append" "$(capture "$blk")"
+  # An editor-style save replaces the file with a new inode.
+  printf '# Sample heading\n\nreplaced file\n' > "$SAMPLE.new" && mv "$SAMPLE.new" "$SAMPLE"
+  wait_for "$blk" "last=replaced file" 10 \
+    && ok "replace-by-rename is picked up too" \
+    || bad "reload after rename" "$(capture "$blk")"
+fi
+
+# 4. The invoking block keeps focus (new_split focus = false), and the split is beside it.
+inspect=$(rex session inspect "$SESSION" --json 2>&1 | tr -d '\n ')
+if echo "$inspect" | grep -q "\"focused_block_id\":\"$INITIAL_BLOCK\"" \
+   && echo "$inspect" | grep -q '"direction":"horizontal","ratio":0.5'; then
+  ok "the invoking block stays focused and the split is horizontal at 0.5"
+else
+  bad "focus and layout" "$inspect"
+fi
+
+# 5. Real glow under watchexec re-renders when the file changes.
+if [ -n "$WX_DIR" ] && command -v glow >/dev/null; then
+  make_init real "require('rex-md').setup{ renderers = { 'glow' }, path_search = { \"$WX_DIR\" } }"
+  printf '# Real heading\n\nbody\n' > "$SAMPLE"
+  out=$(rexdo real md_open path="$SAMPLE")
+  rblk=$(echo "$out" | block_from)
+  echo "$out" | grep -q '"renderer":"glow"' || bad "real glow chosen" "$out"
+  wait_for "$rblk" "Real heading" 10 && ok "real glow rendered the heading" || bad "real glow render" "$(capture "$rblk")"
+  echo "MARKER-ONE" >> "$SAMPLE"
+  wait_for "$rblk" "MARKER-ONE" 10 && ok "real glow re-rendered after an append" || bad "real glow reload" "$(capture "$rblk")"
+else
+  skp "real glow reload check (needs glow and mise watchexec)"
+fi
+
+# 6. Fallback: a missing renderer and a binary that is present but broken are skipped and reported.
+make_init fb "require('rex-md').setup{ renderers = { 'rdxt', 'mddog', 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
+if command -v rdxt >/dev/null; then
+  skp "missing-renderer fallback: rdxt is installed here, cannot test its absence"
+else
+  out=$(rexdo fb md_open path="$SAMPLE")
+  if echo "$out" | grep -q '"renderer":"glow"' && echo "$out" | grep -q 'rdxt (`rdxt` not found)' \
+     && echo "$out" | grep -q 'mddog (`'"$STUBS"'/mdd` is present but does not run'; then
+    ok "fallback skips missing rdxt and broken mdd, runs glow, and reports both"
+  else
+    bad "fallback chain" "$out"
+  fi
+fi
+
+# 7. Forcing a renderer, and the errors that must not open a split.
+make_init force "require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
+out=$(rexdo force md_open path="$SAMPLE" renderer=cat)
+if echo "$out" | grep -q '"renderer":"cat"'; then ok "renderer=cat is forced even though the chain lists glow"; else bad "forced renderer" "$out"; fi
+
+before=$(block_count)
+out=$(rexdo force md_open path="$SAMPLE" renderer=nope)
+if echo "$out" | grep -q 'unknown renderer `nope`' && echo "$out" | grep -q glow && [ "$(block_count)" -eq "$before" ]; then
+  ok "renderer=nope errors, names the valid renderers, opens nothing"
+else
+  bad "renderer=nope" "$out"
+fi
+
+out=$(rexdo force md_open path="$SCRATCH/does-not-exist.md")
+if echo "$out" | grep -q 'cannot read' && [ "$(block_count)" -eq "$before" ]; then
+  ok "missing file errors and opens nothing"
+else
+  bad "missing file" "$out"
+fi
+
+make_init none "require('rex-md').setup{ renderers = { 'mddog' }, path_search = { \"$STUBS\" } }"
+out=$(rexdo none md_open path="$SAMPLE")
+if echo "$out" | grep -q 'no usable renderer' && [ "$(block_count)" -eq "$before" ]; then
+  ok "every renderer unusable: visible error with the skip list, nothing opened"
+else
+  bad "exhausted chain" "$out"
+fi
+
+# 8. md_reopen: nothing recorded yet, then the last file after an open.
+rm -f "$HOME/.cache/rex-md/last"
+out=$(rexdo force md_reopen)
+if echo "$out" | grep -q 'no previous file' && [ "$(block_count)" -eq "$before" ]; then
+  ok "md_reopen before any open says so and opens nothing"
+else
+  bad "md_reopen with no state" "$out"
+fi
+rexdo force md_open path="$SAMPLE" >/dev/null
+if [ "$(cat "$HOME/.cache/rex-md/last" 2>/dev/null)" = "$SAMPLE" ]; then ok "md_open recorded the file under ~/.cache/rex-md/last"; else bad "last file state"; fi
+out=$(rexdo force md_reopen)
+if echo "$out" | grep -q "\"path\":\"$SAMPLE\""; then ok "md_reopen opens the last file again"; else bad "md_reopen" "$out"; fi
+
+# 9. Picker flow with rex.ui.pick replaced by a stub that records its items and picks the first.
+mkdir -p "$SCRATCH/repo/docs" "$SCRATCH/repo/src"
+printf '# readme\n' > "$SCRATCH/repo/README.md"
+printf '# plan\n' > "$SCRATCH/repo/docs/PLAN.md"
+printf '# notes\n' > "$SCRATCH/repo/src/notes.md"
+make_init pick "
+rex.ui.pick = function(t) local ids = {} for i, it in ipairs(t.items) do ids[i] = it.id end
+  local f = io.open('$SCRATCH/pick-items.txt', 'w') f:write(table.concat(ids, '\n'), '\n') f:close() return t.items[1].id end
+require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, root = '$SCRATCH/repo', path_search = { \"$STUBS\" } }"
+rm -f "$SCRATCH/pick-items.txt"
+out=$(rexdo pick md_pick)
+if [ "$(cat "$SCRATCH/pick-items.txt" 2>/dev/null)" = "$SCRATCH/repo/README.md
+$SCRATCH/repo/docs/PLAN.md
+$SCRATCH/repo/src/notes.md" ] && echo "$out" | grep -q '"path":"'"$SCRATCH"'/repo/README.md"'; then
+  ok "md_pick lists the repo's Markdown (top-level and plans first) and opens the choice"
+else
+  bad "md_pick" "$out | items: $(cat "$SCRATCH/pick-items.txt" 2>/dev/null)"
+fi
+
+# 10. Cleanup check happens after the trap kills the session; do it explicitly here too.
+rex session kill "$SESSION" >/dev/null 2>&1 && SESSION=""
+left=$(rex ls 2>/dev/null | grep -c "$LABEL")
+if [ "$left" -eq 0 ]; then ok "no session labelled $LABEL is left behind"; else bad "leftover sessions" "$left"; fi
+
+echo
+echo "$pass passed, $fail failed, $skip skipped"
+[ "$fail" -eq 0 ]

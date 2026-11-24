@@ -384,6 +384,7 @@ local function make_probe(cfg)
           hit.reason = "`" .. found .. "` did not start: " .. tostring(err)
         elseif not r.ok then
           local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+          if #first > 90 then first = first:sub(1, 90) .. "..." end
           hit.reason = "`" .. found .. "` is present but does not run (" .. first .. ")"
         else
           hit.path = found

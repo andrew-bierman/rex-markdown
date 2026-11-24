@@ -1,0 +1,21 @@
+# Dev tooling for rex-md. The module itself needs none of this to load; these pin the tools the
+# tests and the optional live-reload path use. `mise install` fetches them.
+
+[tools]
+# Live reload for renderers without their own (glow, mdcat, bat, cat). Pinned: the smoke test uses it.
+watchexec = "2.8.0"
+# Reference renderer for the smoke test.
+glow = "3.0.0"
+
+[tasks.test]
+description = "Pure-Lua unit tests (system Lua 5.1 or LuaJIT, no install needed)"
+run = "lua5.1 tests/core_test.lua"
+
+[tasks.check]
+description = "Load the example init.lua with rex config check"
+run = "rex config check examples/init-snippet.lua"
+
+[tasks.smoke]
+description = "Run the Rex smoke tests in a throwaway session labelled spike-rex-md"
+env = { TMPDIR = "{{env.HOME}}/.cache/rex-md/tmp" }
+run = "bash tests/rex/smoke.sh"
