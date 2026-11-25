@@ -12,10 +12,10 @@ description = "Pure-Lua unit tests (system Lua 5.1 or LuaJIT, no install needed)
 run = "lua5.1 tests/core_test.lua"
 
 [tasks.check]
-description = "Load the example init.lua with rex config check"
-run = "rex config check examples/init-snippet.lua"
+description = "Load the plugin from this checkout with rex config check (scratch init under ~/.cache)"
+run = "bash tests/check.sh"
 
 [tasks.smoke]
-description = "Run the Rex smoke tests in a throwaway session labelled spike-rex-markdown"
+description = "Rex smoke tests in a throwaway session (needs rex, watchexec, glow)"
 env = { TMPDIR = "{{env.HOME}}/.cache/rex-markdown/tmp" }
 run = "bash tests/rex/smoke.sh"

@@ -2,8 +2,8 @@
 --
 -- Rex's `require` finds Lua files beside init.lua (Rex docs, Configuration File, "Splitting
 -- Configuration"). The module lives elsewhere, so put its lua/ directory on package.path first.
--- Change REX_MARKDOWN to wherever you cloned the repository.
-local REX_MARKDOWN = os.getenv("HOME") .. "/Code/rex-markdown"
+-- Change REX_MARKDOWN if you cloned the repository somewhere else.
+local REX_MARKDOWN = os.getenv("HOME") .. "/.config/rex/plugins/rex-markdown"
 package.path = REX_MARKDOWN .. "/lua/?.lua;" .. REX_MARKDOWN .. "/lua/?/init.lua;" .. package.path
 
 require("rex-markdown").setup{
