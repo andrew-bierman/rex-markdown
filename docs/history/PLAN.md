@@ -244,7 +244,7 @@ rex-markdown/
 - **Patterns to follow:** the confirmed `probe/probe_split.lua` shape in `~/.cache/rex-markdown/probe/`.
 - **Test scenarios:**
   - Integration: `rex config check` on a scratch init that loads the module passes.
-  - Integration: in a `spike-rex-markdown` session, `rex do <init> --action md_open path=<sample.md>` returns a new block id, the block runs the chosen renderer (confirmed by `rex block capture`), and the invoking block keeps focus.
+  - Integration: in a `rex-markdown-test` session, `rex do <init> --action md_open path=<sample.md>` returns a new block id, the block runs the chosen renderer (confirmed by `rex block capture`), and the invoking block keeps focus.
   - Integration: with a stub renderer chain (`fake-renderer.sh` that prints its argv), the captured pane text shows the expected argv, proving command building end to end without depending on a real renderer.
   - Integration: appending a line to the sample file while a `watchexec`-wrapped stub or `glow` runs updates the capture within 10 s.
   - Edge case: `renderer=glow` forces `glow` even when an earlier chain entry is installed; `renderer=nope` returns an error naming the valid names and opens no split.
@@ -252,7 +252,7 @@ rex-markdown/
   - Edge case: `md_reopen` before any open reports "no previous file".
   - Error path: all renderers unavailable returns the skip list and opens no split.
   - Error path: a remote context returns the refusal message and writes no state file.
-- **Verification:** the smoke script leaves zero sessions labelled `spike-rex-markdown` (`rex ls`), and nothing under `/tmp` or `~/.config/rex` was touched.
+- **Verification:** the smoke script leaves zero sessions labelled `rex-markdown-test` (`rex ls`), and nothing under `/tmp` or `~/.config/rex` was touched.
 
 ### U4. Documentation and prior-art record
 
@@ -275,7 +275,7 @@ rex-markdown/
 |---|---|---|
 | Pure unit tests | Lua 5.1-compatible interpreter installed through `mise`, run on `tests/core_test.lua`, with `TMPDIR=~/.cache/rex-markdown/tmp` | U1, U2 |
 | Config validity | `rex config check <scratch init that loads lua/rex-markdown.lua>` | U1, U3 |
-| Action smoke | `tests/rex/smoke.sh`: creates a `spike-rex-markdown` session (`--keep-open` when inspecting), runs `rex do <init> --action NAME k=v`, captures the block, then `rex session kill` | U3 |
+| Action smoke | `tests/rex/smoke.sh`: creates a `rex-markdown-test` session (`--keep-open` when inspecting), runs `rex do <init> --action NAME k=v`, captures the block, then `rex session kill` | U3 |
 | Doc accuracy | Manual read against `~/.cache/rex-markdown/help/*.txt` and the Rex docs | U4 |
 
 Run installs and anything slow in the background and do not poll. Never run against the user's live sessions; never focus, move, or close a session the run did not create.
@@ -284,4 +284,4 @@ Run installs and anything slow in the background and do not poll. Never run agai
 
 - Global: all four units complete; checks above pass or are recorded as UNTESTED with the reason; no edits outside `~/Code/rex-markdown` and `~/.cache/rex-markdown`; no remote, push, publish, or LICENSE; every commit subject starts with a Gitmoji and ends with the `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` trailer.
 - Per unit: U1 and U2 pass their pure scenarios; U3 passes the smoke script with sessions cleaned up; U4's README has the Verified/UNTESTED table and DESIGN.md has "Prior art and libraries".
-- Cleanup: scratch scripts, abandoned experiments, and leftover `spike-rex-markdown` sessions are removed.
+- Cleanup: scratch scripts, abandoned experiments, and leftover `rex-markdown-test` sessions are removed.

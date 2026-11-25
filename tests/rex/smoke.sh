@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke tests for rex-markdown against a real Rex server, in a throwaway session labelled spike-rex-markdown.
+# Smoke tests for rex-markdown against a real Rex server, in a throwaway session labelled rex-markdown-test.
 #
 #   tests/rex/smoke.sh
 #
@@ -14,7 +14,7 @@ set -u
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SCRATCH="$HOME/.cache/rex-markdown/smoke"
-LABEL="spike-rex-markdown"
+LABEL="rex-markdown-test"
 export TMPDIR="$SCRATCH/tmp"
 mkdir -p "$SCRATCH/stubs" "$TMPDIR"
 
