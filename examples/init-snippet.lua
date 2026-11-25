@@ -1,4 +1,4 @@
--- What you add to your own ~/.config/rex/init.lua. rex-markdown never edits that file for you.
+-- Example: what you add to your own ~/.config/rex/init.lua. rex-markdown never edits that file for you.
 --
 -- Rex's `require` finds Lua files beside init.lua (Rex docs, Configuration File, "Splitting
 -- Configuration"). The module lives elsewhere, so put its lua/ directory on package.path first.
