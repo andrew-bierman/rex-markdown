@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stand-in renderer for the Rex smoke tests. Installed under a renderer's binary name (for example
 # as `glow`), it answers the version probe, then prints how it was invoked and what the file holds,
-# so a captured pane proves the command rex-md built and shows a reload.
+# so a captured pane proves the command rex-markdown built and shows a reload.
 name=$(basename "$0")
 case "$1" in
   --version | -V | --help) echo "fake $name 0.0"; exit 0 ;;

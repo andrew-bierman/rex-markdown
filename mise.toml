@@ -1,4 +1,4 @@
-# Dev tooling for rex-md. The module itself needs none of this to load; these pin the tools the
+# Dev tooling for rex-markdown. The module itself needs none of this to load; these pin the tools the
 # tests and the optional live-reload path use. `mise install` fetches them.
 
 [tools]
@@ -16,6 +16,6 @@ description = "Load the example init.lua with rex config check"
 run = "rex config check examples/init-snippet.lua"
 
 [tasks.smoke]
-description = "Run the Rex smoke tests in a throwaway session labelled spike-rex-md"
-env = { TMPDIR = "{{env.HOME}}/.cache/rex-md/tmp" }
+description = "Run the Rex smoke tests in a throwaway session labelled spike-rex-markdown"
+env = { TMPDIR = "{{env.HOME}}/.cache/rex-markdown/tmp" }
 run = "bash tests/rex/smoke.sh"

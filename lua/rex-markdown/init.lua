@@ -1,6 +1,6 @@
--- rex-md: read Markdown in a Rex split, using whichever renderer you have.
+-- rex-markdown: read Markdown in a Rex split, using whichever renderer you have.
 --
--- rex-md is an orchestration layer, not a renderer. It picks the first usable renderer from an
+-- rex-markdown is an orchestration layer, not a renderer. It picks the first usable renderer from an
 -- ordered chain (rdxt, mddog, mdfried, glow, mdcat, bat, cat), builds its command line, and opens
 -- it in a split beside the current pane. See README.md for install and settings, and docs/DESIGN.md
 -- for the reasoning.
@@ -107,7 +107,7 @@ end
 
 local function require_type(key, value, want)
   if type(value) ~= want then
-    error("rex-md: setting `" .. key .. "` must be a " .. want .. ", got " .. type(value), 0)
+    error("rex-markdown: setting `" .. key .. "` must be a " .. want .. ", got " .. type(value), 0)
   end
 end
 
@@ -115,13 +115,13 @@ end
 function M.configure(user)
   if user == nil then user = {} end
   if type(user) ~= "table" then
-    error("rex-md: setup expects a table, got " .. type(user), 0)
+    error("rex-markdown: setup expects a table, got " .. type(user), 0)
   end
   local known = { renderers = true, width = true, theme = true, auto_reload = true, glob = true,
                   root = true, path_search = true }
   for key in pairs(user) do
     if not known[key] then
-      error("rex-md: unknown setting `" .. tostring(key) .. "`. Known: auto_reload, glob, path_search, renderers, root, theme, width", 0)
+      error("rex-markdown: unknown setting `" .. tostring(key) .. "`. Known: auto_reload, glob, path_search, renderers, root, theme, width", 0)
     end
   end
 
@@ -137,10 +137,10 @@ function M.configure(user)
 
   if user.renderers ~= nil then
     require_type("renderers", user.renderers, "table")
-    if #user.renderers == 0 then error("rex-md: setting `renderers` must not be empty", 0) end
+    if #user.renderers == 0 then error("rex-markdown: setting `renderers` must not be empty", 0) end
     for _, name in ipairs(user.renderers) do
       if type(name) ~= "string" or M.adapters[name] == nil then
-        error("rex-md: unknown renderer `" .. tostring(name) .. "`. Valid: " .. valid_names(), 0)
+        error("rex-markdown: unknown renderer `" .. tostring(name) .. "`. Valid: " .. valid_names(), 0)
       end
     end
     cfg.renderers = copy_list(user.renderers)
@@ -148,7 +148,7 @@ function M.configure(user)
   if user.width ~= nil then
     require_type("width", user.width, "number")
     if user.width < 0 or user.width % 1 ~= 0 then
-      error("rex-md: setting `width` must be a whole number of columns, 0 or more", 0)
+      error("rex-markdown: setting `width` must be a whole number of columns, 0 or more", 0)
     end
     cfg.width = user.width
   end
@@ -169,14 +169,14 @@ function M.configure(user)
     local home = os.getenv("HOME") or ""
     local root = M.expand_home(user.root, home)
     if root:sub(1, 1) ~= "/" then
-      error("rex-md: setting `root` must be an absolute path or start with `~`, got `" .. user.root .. "`", 0)
+      error("rex-markdown: setting `root` must be an absolute path or start with `~`, got `" .. user.root .. "`", 0)
     end
     cfg.root = root
   end
   if user.path_search ~= nil then
     require_type("path_search", user.path_search, "table")
     for _, dir in ipairs(user.path_search) do
-      if type(dir) ~= "string" then error("rex-md: setting `path_search` must be a list of strings", 0) end
+      if type(dir) ~= "string" then error("rex-markdown: setting `path_search` must be a list of strings", 0) end
     end
     local home = os.getenv("HOME") or ""
     cfg.path_search = {}
@@ -273,7 +273,7 @@ function M.resolve(cfg, probe, opts)
   local chain = cfg.renderers
   if opts.only ~= nil then
     if M.adapters[opts.only] == nil then
-      error("rex-md: unknown renderer `" .. tostring(opts.only) .. "`. Valid: " .. valid_names(), 0)
+      error("rex-markdown: unknown renderer `" .. tostring(opts.only) .. "`. Valid: " .. valid_names(), 0)
     end
     chain = { opts.only }
   end
@@ -305,7 +305,7 @@ local function describe_skipped(skipped)
 end
 
 function M.format_notice(result, file)
-  local msg = "rex-md: opened " .. M.basename(file) .. " with " .. result.adapter
+  local msg = "rex-markdown: opened " .. M.basename(file) .. " with " .. result.adapter
   if result.reload then
     msg = msg .. ", reload on (" .. result.reload_via .. ")"
   elseif result.reload_note then
@@ -320,7 +320,7 @@ function M.format_notice(result, file)
 end
 
 function M.format_failure(result, file)
-  return "rex-md: no usable renderer for " .. M.basename(file) .. ". Tried: " .. describe_skipped(result.skipped)
+  return "rex-markdown: no usable renderer for " .. M.basename(file) .. ". Tried: " .. describe_skipped(result.skipped)
 end
 
 -- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
@@ -343,7 +343,7 @@ local function home()
 end
 
 local function state_dir()
-  return home() .. "/.cache/rex-md"
+  return home() .. "/.cache/rex-markdown"
 end
 
 local MAX_FILE_KB = 5120 -- warn above 5 MB; glow and the watcher re-render the whole file
@@ -461,7 +461,7 @@ end
 local function remember(file)
   last_file = file
   if file:find("[\r\n]") then
-    rex.log("warn", "rex-md: not recording a file name that contains a newline") -- Lua reference, rex.log
+    rex.log("warn", "rex-markdown: not recording a file name that contains a newline") -- Lua reference, rex.log
     return
   end
   -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
@@ -469,7 +469,7 @@ local function remember(file)
   local f = r and r.ok and io.open(state_dir() .. "/last", "w")
   if not f then
     -- Lua reference, rex.log
-    rex.log("warn", "rex-md: could not record the last file under " .. state_dir())
+    rex.log("warn", "rex-markdown: could not record the last file under " .. state_dir())
     return
   end
   f:write(file, "\n")
@@ -494,7 +494,7 @@ local function base_dir(ctx)
   return nil -- no safe default: scanning $HOME is slow and surprising
 end
 
-local NO_ROOT = "rex-md: cannot tell which directory to use. Set `root` in setup{}, or run from a pane "
+local NO_ROOT = "rex-markdown: cannot tell which directory to use. Set `root` in setup{}, or run from a pane "
   .. "whose program has a working directory."
 
 local function absolute(path, ctx)
@@ -507,34 +507,34 @@ end
 
 local function refuse_remote(ctx)
   if M.is_remote(ctx) then
-    error("rex-md: documents on a remote Rex host are not supported yet; rex.exec and the renderers run "
-      .. "on the server machine. Run rex-md in a session on the machine that holds the file.", 0)
+    error("rex-markdown: documents on a remote Rex host are not supported yet; rex.exec and the renderers run "
+      .. "on the server machine. Run rex-markdown in a session on the machine that holds the file.", 0)
   end
 end
 
 local function list_markdown(ctx)
   local dir = base_dir(ctx)
   if not dir then error(NO_ROOT, 0) end
-  if not test_path("-d", dir) then error("rex-md: directory does not exist: " .. dir, 0) end
+  if not test_path("-d", dir) then error("rex-markdown: directory does not exist: " .. dir, 0) end
   local probe = make_probe(config)
   local rg, why = probe({ binary = "rg", probe_args = { "--version" } })
-  if not rg then error("rex-md: cannot list files without ripgrep: " .. tostring(why), 0) end
+  if not rg then error("rex-markdown: cannot list files without ripgrep: " .. tostring(why), 0) end
   -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
   -- still honours .gitignore, .ignore and hidden-file rules (see README).
   -- Lua reference, rex.exec with `cwd`
   local r = rex.exec({ rg, "--files", "--follow", "-0", "-g", config.glob }, { cwd = dir, timeout = 10 })
   if r == nil or r.code == -1 or r.timed_out then
-    error("rex-md: listing files under " .. dir .. " failed or timed out (10s)", 0)
+    error("rex-markdown: listing files under " .. dir .. " failed or timed out (10s)", 0)
   end
   -- rg exits 1 when nothing matched and 2 on errors, which can still carry a partial list.
   if r.code ~= 0 and r.code ~= 1 then
     local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-    error("rex-md: rg failed under " .. dir .. ": " .. first, 0)
+    error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0)
   end
   local files = {}
   for name in r.stdout:gmatch("[^%z]+") do files[#files + 1] = name end
   if #files == 0 then
-    error("rex-md: no files matching `" .. config.glob .. "` under " .. dir, 0)
+    error("rex-markdown: no files matching `" .. config.glob .. "` under " .. dir, 0)
   end
   return dir, M.sort_files(files)
 end
@@ -550,7 +550,7 @@ local function pick_file(ctx)
   local title = "Open Markdown"
   if #files > PICK_LIMIT then
     title = "Open Markdown (first " .. PICK_LIMIT .. " of " .. #files .. "; narrow `glob` or `root`)"
-    rex.log("warn", "rex-md: picker shows the first " .. PICK_LIMIT .. " of " .. #files .. " files") -- Lua reference, rex.log
+    rex.log("warn", "rex-markdown: picker shows the first " .. PICK_LIMIT .. " of " .. #files .. " files") -- Lua reference, rex.log
   end
   -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id or nil.
   return rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
@@ -559,7 +559,7 @@ end
 local function open_file(ctx, file, only)
   -- Any extension is allowed (a plan may be .txt or .markdown); only regular files are.
   local bad = check_file(file)
-  if bad then error("rex-md: cannot read " .. file .. ": " .. bad, 0) end
+  if bad then error("rex-markdown: cannot read " .. file .. ": " .. bad, 0) end
   local result = M.resolve(config, make_probe(config), {
     file = file, has_font_family = mdfried_has_font_family(), only = only,
   })
@@ -576,7 +576,7 @@ local function open_file(ctx, file, only)
       options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
     },
   }
-  if err ~= nil then error("rex-md: could not open a split: " .. tostring(err), 0) end
+  if err ~= nil then error("rex-markdown: could not open a split: " .. tostring(err), 0) end
 
   remember(file)
   local notice = M.format_notice(result, file)
@@ -634,13 +634,13 @@ local function register()
     run = function(ctx, args)
       refuse_remote(ctx)
       local file = read_last()
-      if not file then error("rex-md: no previous file. Run md_open or md_pick first.", 0) end
+      if not file then error("rex-markdown: no previous file. Run md_open or md_pick first.", 0) end
       return open_file(ctx, file, args.renderer)
     end,
   }
 end
 
--- Apply settings and register the actions. Call once from your init.lua: require("rex-md").setup{}
+-- Apply settings and register the actions. Call once from your init.lua: require("rex-markdown").setup{}
 function M.setup(user)
   config = M.configure(user)
   register()

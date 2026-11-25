@@ -1,12 +1,12 @@
--- What you add to your own ~/.config/rex/init.lua. rex-md never edits that file for you.
+-- What you add to your own ~/.config/rex/init.lua. rex-markdown never edits that file for you.
 --
 -- Rex's `require` finds Lua files beside init.lua (Rex docs, Configuration File, "Splitting
 -- Configuration"). The module lives elsewhere, so put its lua/ directory on package.path first.
--- Change REX_MD to wherever you cloned the repository.
-local REX_MD = os.getenv("HOME") .. "/Code/rex-md"
-package.path = REX_MD .. "/lua/?.lua;" .. REX_MD .. "/lua/?/init.lua;" .. package.path
+-- Change REX_MARKDOWN to wherever you cloned the repository.
+local REX_MARKDOWN = os.getenv("HOME") .. "/Code/rex-markdown"
+package.path = REX_MARKDOWN .. "/lua/?.lua;" .. REX_MARKDOWN .. "/lua/?/init.lua;" .. package.path
 
-require("rex-md").setup{
+require("rex-markdown").setup{
   -- Every setting is optional. These are the defaults, except width and theme, which are unset.
   -- renderers   = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" },
   -- auto_reload = true,

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Smoke tests for rex-md against a real Rex server, in a throwaway session labelled spike-rex-md.
+# Smoke tests for rex-markdown against a real Rex server, in a throwaway session labelled spike-rex-markdown.
 #
 #   tests/rex/smoke.sh
 #
 # What it touches: a new session it creates and kills itself, scratch files under
-# ~/.cache/rex-md/smoke, and ~/.cache/rex-md/last (rex-md's own state file). It never reads or
+# ~/.cache/rex-markdown/smoke, and ~/.cache/rex-markdown/last (rex-markdown's own state file). It never reads or
 # writes ~/.config/rex, never uses /tmp, and never touches any session it did not create.
 #
 # Needs: rex, mise (for a working watchexec), glow. Checks that need a missing tool are skipped
@@ -13,8 +13,8 @@
 set -u
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-SCRATCH="$HOME/.cache/rex-md/smoke"
-LABEL="spike-rex-md"
+SCRATCH="$HOME/.cache/rex-markdown/smoke"
+LABEL="spike-rex-markdown"
 export TMPDIR="$SCRATCH/tmp"
 mkdir -p "$SCRATCH/stubs" "$TMPDIR"
 
@@ -78,7 +78,7 @@ WXPATH="\"$STUBS\""
 [ -n "$WX_DIR" ] && WXPATH="\"$STUBS\", \"$WX_DIR\""
 
 # 1. The module loads in a config without calling any Rex API at load time.
-make_init cfg "require('rex-md').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
+make_init cfg "require('rex-markdown').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
 out=$(rex config check "$SCRATCH/cfg.lua" 2>&1); code=$?
 if [ $code -eq 0 ] && echo "$out" | grep -q "actions: 3" && ! echo "$out" | grep -qi "warn"; then
   ok "rex config check passes and the module registers 3 actions"
@@ -86,7 +86,7 @@ else
   bad "rex config check" "$out"
 fi
 
-# 2. md_open with a path opens a split that runs the chosen renderer with the argv rex-md built.
+# 2. md_open with a path opens a split that runs the chosen renderer with the argv rex-markdown built.
 before=$(block_count)
 out=$(rexdo cfg md_open path="$SAMPLE")
 blk=$(echo "$out" | block_from)
@@ -128,7 +128,7 @@ fi
 
 # 5. Real glow under watchexec re-renders when the file changes.
 if [ -n "$WX_DIR" ] && command -v glow >/dev/null; then
-  make_init real "require('rex-md').setup{ renderers = { 'glow' }, path_search = { \"$WX_DIR\" } }"
+  make_init real "require('rex-markdown').setup{ renderers = { 'glow' }, path_search = { \"$WX_DIR\" } }"
   printf '# Real heading\n\nbody\n' > "$SAMPLE"
   out=$(rexdo real md_open path="$SAMPLE")
   rblk=$(echo "$out" | block_from)
@@ -141,7 +141,7 @@ else
 fi
 
 # 6. Fallback: a missing renderer and a binary that is present but broken are skipped and reported.
-make_init fb "require('rex-md').setup{ renderers = { 'rdxt', 'mddog', 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
+make_init fb "require('rex-markdown').setup{ renderers = { 'rdxt', 'mddog', 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
 if command -v rdxt >/dev/null; then
   skp "missing-renderer fallback: rdxt is installed here, cannot test its absence"
 else
@@ -155,7 +155,7 @@ else
 fi
 
 # 7. Forcing a renderer, and the errors that must not open a split.
-make_init force "require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
+make_init force "require('rex-markdown').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$STUBS\" } }"
 out=$(rexdo force md_open path="$SAMPLE" renderer=cat)
 if echo "$out" | grep -q '"renderer":"cat"'; then ok "renderer=cat is forced even though the chain lists glow"; else bad "forced renderer" "$out"; fi
 
@@ -174,7 +174,7 @@ else
   bad "missing file" "$out"
 fi
 
-make_init none "require('rex-md').setup{ renderers = { 'mddog' }, path_search = { \"$STUBS\" } }"
+make_init none "require('rex-markdown').setup{ renderers = { 'mddog' }, path_search = { \"$STUBS\" } }"
 out=$(rexdo none md_open path="$SAMPLE")
 if echo "$out" | grep -q 'no usable renderer' && [ "$(block_count)" -eq "$before" ]; then
   ok "every renderer unusable: visible error with the skip list, nothing opened"
@@ -204,7 +204,7 @@ if [ -n "$WX_DIR" ]; then
   rm -rf "$INJ"; mkdir -p "$INJ"
   EVIL='a b;touch PWNED $(touch PWNED2).md'
   printf '# evil\n' > "$INJ/$EVIL"
-  make_init inj "require('rex-md').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
+  make_init inj "require('rex-markdown').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
   out=$(rexdo inj md_open path="$INJ/$EVIL")
   iblk=$(echo "$out" | block_from)
   wait_for "$iblk" "FAKE-RENDERER" 10 >/dev/null
@@ -224,13 +224,13 @@ fi
 mkdir -p "$SCRATCH/dead"
 printf '#!/bin/sh\necho "No version is set" >&2\nexit 1\n' > "$SCRATCH/dead/glow"
 chmod +x "$SCRATCH/dead/glow"
-make_init dead "require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$SCRATCH/dead\", \"$STUBS\" } }"
+make_init dead "require('rex-markdown').setup{ renderers = { 'glow' }, auto_reload = false, path_search = { \"$SCRATCH/dead\", \"$STUBS\" } }"
 out=$(rexdo dead md_open path="$SAMPLE")
 if echo "$out" | grep -q '"renderer":"glow"'; then ok "a dead shim before a working binary is skipped"; else bad "dead shim" "$out"; fi
 
 # 8. md_reopen: nothing recorded yet, then the last file after an open.
 before=$(block_count)
-rm -f "$HOME/.cache/rex-md/last"
+rm -f "$HOME/.cache/rex-markdown/last"
 out=$(rexdo force md_reopen)
 if echo "$out" | grep -q 'no previous file' && [ "$(block_count)" -eq "$before" ]; then
   ok "md_reopen before any open says so and opens nothing"
@@ -238,7 +238,7 @@ else
   bad "md_reopen with no state" "$out"
 fi
 rexdo force md_open path="$SAMPLE" >/dev/null
-if [ "$(cat "$HOME/.cache/rex-md/last" 2>/dev/null)" = "$SAMPLE" ]; then ok "md_open recorded the file under ~/.cache/rex-md/last"; else bad "last file state"; fi
+if [ "$(cat "$HOME/.cache/rex-markdown/last" 2>/dev/null)" = "$SAMPLE" ]; then ok "md_open recorded the file under ~/.cache/rex-markdown/last"; else bad "last file state"; fi
 out=$(rexdo force md_reopen)
 if echo "$out" | grep -q "\"path\":\"$SAMPLE\""; then ok "md_reopen opens the last file again"; else bad "md_reopen" "$out"; fi
 
@@ -250,7 +250,7 @@ printf '# notes\n' > "$SCRATCH/repo/src/notes.md"
 make_init pick "
 rex.ui.pick = function(t) local ids = {} for i, it in ipairs(t.items) do ids[i] = it.id end
   local f = io.open('$SCRATCH/pick-items.txt', 'w') f:write(table.concat(ids, '\n'), '\n') f:close() return t.items[1].id end
-require('rex-md').setup{ renderers = { 'glow' }, auto_reload = false, root = '$SCRATCH/repo', path_search = { \"$STUBS\" } }"
+require('rex-markdown').setup{ renderers = { 'glow' }, auto_reload = false, root = '$SCRATCH/repo', path_search = { \"$STUBS\" } }"
 rm -f "$SCRATCH/pick-items.txt"
 out=$(rexdo pick md_pick)
 if [ "$(cat "$SCRATCH/pick-items.txt" 2>/dev/null)" = "$SCRATCH/repo/README.md

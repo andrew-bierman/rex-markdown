@@ -1,9 +1,9 @@
-# rex-md
+# rex-markdown
 
 Read your repo's Markdown (plans, `AGENTS.md`, README, design docs) in a pane beside your terminal in
 [Rex](https://www.superlogical.com/rex/), and watch it update while an agent edits it.
 
-rex-md is a small Lua module, not a renderer. It picks the first usable renderer from an ordered chain, opens
+rex-markdown is a small Lua module, not a renderer. It picks the first usable renderer from an ordered chain, opens
 it in a split, and keeps it live-reloading. If your preferred renderer is missing, it uses the next one and
 tells you which one ran and why the others were skipped.
 
@@ -12,13 +12,13 @@ UNTESTED](#verified-and-untested) before relying on any part of it.
 
 ## Install
 
-rex-md never edits your `init.lua`. You add three lines to your own, with `REX_MD` set to wherever you cloned
+rex-markdown never edits your `init.lua`. You add three lines to your own, with `REX_MARKDOWN` set to wherever you cloned
 this repository:
 
 ```lua
-local REX_MD = os.getenv("HOME") .. "/Code/rex-md"
-package.path = REX_MD .. "/lua/?.lua;" .. REX_MD .. "/lua/?/init.lua;" .. package.path
-require("rex-md").setup{}
+local REX_MARKDOWN = os.getenv("HOME") .. "/Code/rex-markdown"
+package.path = REX_MARKDOWN .. "/lua/?.lua;" .. REX_MARKDOWN .. "/lua/?/init.lua;" .. package.path
+require("rex-markdown").setup{}
 ```
 
 Then `rex config check`, and `rex config reload` when the check is clean. `examples/init-snippet.lua` has the
@@ -34,10 +34,10 @@ You also need at least one renderer. `cat` is on every Unix; it is probed by rea
 | --- | --- |
 | `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against the same directory the picker searches. `renderer=glow` forces one renderer for this call and never falls back. |
 | `md_pick` | Picker over the Markdown files under the current directory, plans and top-level files first. Takes `renderer=`. |
-| `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-md/last`, so it survives `rex config reload`. Takes `renderer=`. |
+| `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-markdown/last`, so it survives `rex config reload`. Takes `renderer=`. |
 
 Each action opens a horizontal split to the right of the invoking pane at a 50% ratio and leaves focus where it
-was. Each call adds a split; rex-md does not replace or close an earlier one. The result of `rex do` names the
+was. Each call adds a split; rex-markdown does not replace or close an earlier one. The result of `rex do` names the
 renderer, whether reload is on, and every skipped renderer with its reason.
 
 Bind them if you like ([Keyboard Shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts.md)):
@@ -68,14 +68,14 @@ server's `PATH`, then `/usr/local/bin`, `/usr/bin` and `/bin`. The server's `PAT
 installed with mise, which is why the shims directory is searched explicitly.
 
 Each binary that is found is run once with `--version` or `-V` before it is chosen. A mise shim exists for any
-tool ever installed, even one with no active version, and running it fails; rex-md skips it and says so. If
+tool ever installed, even one with no active version, and running it fails; rex-markdown skips it and says so. If
 you see "is present but does not run", activate the tool with `mise use -g TOOL@VERSION`.
 
 ## Renderers
 
 | Renderer | Install | Reload | Notes |
 | --- | --- | --- | --- |
-| `rdxt` | [travelingflwr/rex-doc](https://github.com/travelingflwr/rex-doc) release for Linux | Its own (polls every 400 ms, per its source) | Not installed here, so never run through rex-md. |
+| `rdxt` | [travelingflwr/rex-doc](https://github.com/travelingflwr/rex-doc) release for Linux | Its own (polls every 400 ms, per its source) | Not installed here, so never run through rex-markdown. |
 | `mddog` (binary `mdd`) | `mise use -g github:qu8n/mddog@v1.4.0` | Its own (file watcher, per its source) | Pin the tag: `@latest` resolved to 1.3.0, which has no Linux asset. Draws images, so it needs a terminal that paints kitty graphics. |
 | `mdfried` | `mise use -g github:benjajaja/mdfried` | `--watch`, added when `auto_reload` is on | Skipped unless `font_family` is set in `~/.config/mdfried/config.toml`; otherwise its first run blocks on a font prompt. The name must match `fc-list` exactly. Headings are kitty images. |
 | `glow` | `mise use -g glow` or your package manager | Through `watchexec` | Runs as a pager (`-p`) when nothing watches it. |
@@ -109,13 +109,13 @@ Set `auto_reload = false` to skip the watcher on purpose.
   client paints the pixels is not something this project could check. `renderer=glow` is the escape hatch.
 - **No auto-install** of missing renderers and no layout settings; the split is fixed.
 - **Rex is a preview** (`0.1.0-preview.22`). API names may change; every `rex.*` call in
-  `lua/rex-md/init.lua` has a comment naming the docs section it relies on.
+  `lua/rex-markdown/init.lua` has a comment naming the docs section it relies on.
 - No `LICENSE` file yet; the licence has not been chosen.
 
 ## Verified and UNTESTED
 
 "Verified" means observed on this machine (Linux, Rex `0.1.0-preview.22`) by `tests/rex/smoke.sh` in a
-throwaway session labelled `spike-rex-md`, or by `tests/core_test.lua`. Everything else is UNTESTED.
+throwaway session labelled `spike-rex-markdown`, or by `tests/core_test.lua`. Everything else is UNTESTED.
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
@@ -132,9 +132,9 @@ throwaway session labelled `spike-rex-md`, or by `tests/core_test.lua`. Everythi
 | Refusal when the action runs against a remote host (`ctx.server`) | UNTESTED | Only the `is_remote` check is unit-tested; no remote host was available |
 | Picker root taken from the invoking pane's working directory | UNTESTED | The field was absent in a throwaway session, so only the fallbacks ran |
 | `rdxt` as a renderer, including its reload | UNTESTED | Not installed here |
-| `mddog` through rex-md: appearance and reload | UNTESTED | It stays running in a pane, but its output is image tiles; reload is read from its source only |
-| `mdfried` through rex-md | UNTESTED | The adapter and `--watch` flag follow its `--help`; running it directly in a pane worked, through rex-md it was not run |
-| `mdcat` and `bat` through rex-md | UNTESTED | Adapters follow `--help`; `mdcat` and `watchexec` mise shims on this machine have no active version, so rex-md skipped them |
+| `mddog` through rex-markdown: appearance and reload | UNTESTED | It stays running in a pane, but its output is image tiles; reload is read from its source only |
+| `mdfried` through rex-markdown | UNTESTED | The adapter and `--watch` flag follow its `--help`; running it directly in a pane worked, through rex-markdown it was not run |
+| `mdcat` and `bat` through rex-markdown | UNTESTED | Adapters follow `--help`; `mdcat` and `watchexec` mise shims on this machine have no active version, so rex-markdown skipped them |
 | Kitty graphics painted by the Rex Linux client or the Mac app over tailscale | UNTESTED | The server's terminal accepts the protocol; no screenshot of a client was possible |
 | Width in a visible pane, and `theme` values | UNTESTED | Flags follow `--help`; panes in the test session had no window attached |
 | The keybinding examples | UNTESTED | |
@@ -144,11 +144,11 @@ throwaway session labelled `spike-rex-md`, or by `tests/core_test.lua`. Everythi
 ```sh
 mise run test    # pure-Lua unit tests
 mise run check   # rex config check on examples/init-snippet.lua
-mise run smoke   # Rex smoke tests, throwaway session "spike-rex-md"
+mise run smoke   # Rex smoke tests, throwaway session "spike-rex-markdown"
 ```
 
 `mise install` fetches the pinned `watchexec` and `glow` the smoke test uses. The unit tests need only a system
-Lua 5.1 or LuaJIT. Scratch output goes under `~/.cache/rex-md`, never `/tmp`.
+Lua 5.1 or LuaJIT. Scratch output goes under `~/.cache/rex-markdown`, never `/tmp`.
 
 ## Rex docs used
 
