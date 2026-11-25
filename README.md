@@ -160,3 +160,7 @@ Lua 5.1 or LuaJIT. Scratch output goes under `~/.cache/rex-markdown`, never `/tm
 - [Keyboard Shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts.md): `rex.bind`.
 
 More background, prior art and the reasoning behind each choice: [docs/DESIGN.md](docs/DESIGN.md).
+
+## License
+
+GPL-3.0-only (SPDX: `GPL-3.0-only`). See [LICENSE](LICENSE).
