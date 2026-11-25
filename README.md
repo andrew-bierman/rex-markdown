@@ -14,11 +14,19 @@ You need:
 - At least one renderer. `cat` is always there. [glow](https://github.com/charmbracelet/glow) renders best.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
 
+With mise, this installs both and makes them active:
+
+```sh
+mise use -g glow watchexec
+```
+
 Clone the plugin where Rex can find it:
 
 ```sh
 git clone https://github.com/andrew-bierman/rex-markdown ~/.config/rex/plugins/rex-markdown
 ```
+
+To update later: `git -C ~/.config/rex/plugins/rex-markdown pull`, then `rex config reload`.
 
 Add this to your `~/.config/rex/init.lua`. rex-markdown never edits that file for you.
 
@@ -34,7 +42,7 @@ Check it, then reload:
 rex config check && rex config reload
 ```
 
-`rex config check` should report 3 actions and no complaints. The `package.path` line is only needed because the plugin lives outside your config directory. `examples/init-snippet.lua` has the same lines with every setting listed.
+`rex config check` validates your whole `init.lua` and should report 3 actions and no complaints. The actions only exist after the reload. If `rex do md_open` says `no action named md_open`, the snippet is missing or the reload did not run. Confirm with `rex actions | grep md_`. The `package.path` line is only needed because the plugin lives outside your config directory. `examples/init-snippet.lua` has the same lines with every setting listed.
 
 ## Quick start
 
@@ -66,7 +74,7 @@ $ echo '- appended while open' >> notes.md     # a few seconds later, same pane:
   • appended while open
 ```
 
-If a renderer is missing or broken, the output says so and the next one in the chain runs.
+If a renderer is missing or broken, the output says so and the next one in the chain runs. If the first line says `reload is off`, `watchexec` is missing or has no active version in mise (`mise use -g watchexec`).
 
 ## Actions
 
