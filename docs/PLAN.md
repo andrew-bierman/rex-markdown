@@ -1,5 +1,5 @@
 ---
-title: rex-md Markdown Viewer for Rex - Plan
+title: rex-markdown Markdown Viewer for Rex - Plan
 type: feat
 date: 2026-11-24
 artifact_contract: ce-unified-plan/v1
@@ -7,15 +7,15 @@ product_contract_source: ce-plan-bootstrap
 execution: code
 ---
 
-# rex-md Markdown Viewer for Rex - Plan
+# rex-markdown Markdown Viewer for Rex - Plan
 
-**Target repo:** `~/Code/rex-md` (new, `git init`, branch `main`, local only).
+**Target repo:** `~/Code/rex-markdown` (new, `git init`, branch `main`, local only).
 
 ## Goal Capsule
 
 - **Objective:** Someone working in Rex can read the repo's Markdown (plans, `AGENTS.md`, README, design docs) in a pane beside their terminal, and see it update while an agent edits it, without leaving Rex or wiring a renderer by hand.
 - **Means:** A thin Lua module that registers Rex actions and opens a split running an existing renderer chosen from an ordered fallback chain (KTD1).
-- **Authority:** the user's brief, then this plan, then the research notes in `~/.cache/rex-md/research.md`. Rex docs at `~/.cache/rex-docs/llms-full.txt` outrank memory about Rex behavior.
+- **Authority:** the user's brief, then this plan, then the research notes in `~/.cache/rex-markdown/research.md`. Rex docs at `~/.cache/rex-docs/llms-full.txt` outrank memory about Rex behavior.
 - **Stop conditions:** stop and report if delivering a unit would require editing `~/.config/rex/init.lua`, the dotfiles repo, shell rc files, or a live user session; or if a needed Rex API turns out not to exist (do not invent API names, flags, or renderer options).
 - **Execution profile:** one PR-sized change, delivered as small local commits (Gitmoji subjects, `Co-Authored-By` trailer). No remote, push, publish, or LICENSE.
 - **Finishes and ships:** `ce-work` builds and verifies locally. Whether to publish is the user's call later.
@@ -26,7 +26,7 @@ execution: code
 
 ### Summary
 
-rex-md is one Lua module for Rex plus docs. It adds a file picker over the repo's Markdown files, opens the chosen file in a split beside the current pane, keeps it live-reloading, falls back across renderers when the preferred one is missing, and exposes `md_open path=...` so agents can script it. It is an orchestration layer, not a renderer, and has no native window and no editor.
+rex-markdown is one Lua module for Rex plus docs. It adds a file picker over the repo's Markdown files, opens the chosen file in a split beside the current pane, keeps it live-reloading, falls back across renderers when the preferred one is missing, and exposes `md_open path=...` so agents can script it. It is an orchestration layer, not a renderer, and has no native window and no editor.
 
 ### Problem Frame
 
@@ -54,7 +54,7 @@ A Rex pane can only hold a terminal, so reading Markdown means leaving Rex or ru
 **Safety and honesty**
 
 - R9. Local only: when the action runs against a remote host the module refuses with a clear message.
-- R10. The module never edits `init.lua`, never writes outside `~/.cache/rex-md`, and never uses `/tmp`.
+- R10. The module never edits `init.lua`, never writes outside `~/.cache/rex-markdown`, and never uses `/tmp`.
 - R11. Every `rex.*` call carries a comment citing the Rex docs section it relies on. The README labels anything not verified on a real Rex server as UNTESTED.
 - R12. `docs/DESIGN.md` has a "Prior art and libraries" section stating what is adopted and what is rejected, and why.
 
@@ -77,7 +77,7 @@ Considered and not built (3.8):
 
 - Auto-install of missing renderers. Failure is visible and cheap to fix by hand; revisit if users repeatedly hit it.
 - A `split` setting (ratio, direction, side). The split is fixed at horizontal, after, ratio 0.5; the brief asks for no layout settings and it is cheap to add later if asked.
-- Replacing a previously opened rex-md pane. Each open adds a split. Needs a block-close API this plan has not verified (see OQ6).
+- Replacing a previously opened rex-markdown pane. Each open adds a split. Needs a block-close API this plan has not verified (see OQ6).
 - A hand-rolled `inotifywait` reload loop. `watchexec` is installable via `mise` and is confirmed in a Rex pane.
 - `frogmouth` in the default chain: no reload, and the mise install crashes on Python 3.14 (usable only as an opt-in entry via `uvx --python 3.12`).
 
@@ -93,7 +93,7 @@ Dependencies are all optional runtime tools: `rdxt`, `mdd` (mddog, pinned to tag
 
 ### Sources
 
-- Research notes: `~/.cache/rex-md/research.md` (evidence labels CONFIRMED, SOURCE, UNTESTED as defined there). Renderer `--help` captures: `~/.cache/rex-md/help/*.txt`. Probes: `~/.cache/rex-md/probe/`. Prior-art clones: `~/.cache/rex-md/prior/`.
+- Research notes: `~/.cache/rex-markdown/research.md` (evidence labels CONFIRMED, SOURCE, UNTESTED as defined there). Renderer `--help` captures: `~/.cache/rex-markdown/help/*.txt`. Probes: `~/.cache/rex-markdown/probe/`. Prior-art clones: `~/.cache/rex-markdown/prior/`.
 - Rex docs: `~/.cache/rex-docs/llms-full.txt` (Lua Scripts "Example: Run Tests in a Split", `session.new_split`, Lua reference `rex.layout`, Custom UI, action args, "Trying an Action Before Reloading").
 
 ---
@@ -108,7 +108,7 @@ Dependencies are all optional runtime tools: `rdxt`, `mdd` (mddog, pinned to tag
 - KTD4. **`glow` runs as pager only without reload.** With reload, `glow -w N FILE` (no `-p`) runs under `watchexec`, the confirmed combination; without reload, `glow -p FILE`. Governs R7.
 - KTD5. **Absolute binary paths, no shell.** Use `shell = 'none'` and resolve each binary to an absolute path via a lookup that also searches `~/.local/share/mise/shims`, `~/.local/bin`, `~/.cargo/bin` and any `path_search` setting, because the server PATH lacks mise installs. Rationale: confirmed in research section 4. Governs R5.
 - KTD6. **Skip a renderer rather than let it block.** `mdfried` is skipped unless its config sets `font_family` (otherwise it blocks on an interactive font prompt); the skip reason names the fix. `mddog` is only used as `mdd`. Governs R5.
-- KTD7. **Last-file state is a module variable plus a file.** Write `~/.cache/rex-md/last` with `io.open` (confirmed to work in actions; `io.popen` is disabled). Governs R3, R10.
+- KTD7. **Last-file state is a module variable plus a file.** Write `~/.cache/rex-markdown/last` with `io.open` (confirmed to work in actions; `io.popen` is disabled). Governs R3, R10.
 - KTD8. **Graphics renderers stay in the chain but are documented as unverified.** Rex's terminal answers kitty graphics queries (confirmed), but whether the attached Linux client paints pixels is untested, so text renderers sit behind them and the per-call `renderer=` argument lets a user force one. Governs R4, R11.
 - KTD9. **Single Lua file for the module, plain Lua 5.1.** Pure functions (config merge, adapter selection, argv building) are separated from the thin Rex-facing layer so the first can run under a stock Lua 5.1/LuaJIT. Governs R11.
 
@@ -145,19 +145,19 @@ adapter glow: binary "glow"
 None block implementation. Each default is the safest choice and is revisited only on evidence.
 
 - OQ1. Do the user's actual clients (Rex Qt/Rune on Linux, Mac app over tailscale) paint kitty images? Default: treat as unknown, keep text renderers in the chain, mark graphics paths UNTESTED in the README.
-- OQ2. Should rex-md require `rdxt` or `mddog`? Default: no. They are optional adapters; absent ones are skipped.
+- OQ2. Should rex-markdown require `rdxt` or `mddog`? Default: no. They are optional adapters; absent ones are skipped.
 - OQ3. Remote Rex hosts. Default: refuse when the action context shows a remote server. Exact context field to be confirmed in the docs at build time (research notes say rdxt checks `ctx.server`).
 - OQ4. Width and theme flags for `rdxt` and `mddog`: `--help` documents none for `mdd`; `rdxt` has `-w` only in its `--print` mode. Default: pass nothing to either.
 - OQ5. How a user loads the module from their own `init.lua` (`require` path vs `dofile`). Default: document `dofile` of an absolute path as the example only after confirming it in the docs; the plan does not edit any config.
-- OQ6. Replacing an earlier rex-md pane. Default: every open adds a split, and the README says so. No close API is verified.
+- OQ6. Replacing an earlier rex-markdown pane. Default: every open adds a split, and the README says so. No close API is verified.
 - OQ7. Pane cwd for the picker root. Default: a `root` setting, else the directory of the last opened file, else the action's working directory. `terminal.process` foreground cwd is best effort only (absent in the throwaway probe).
-- OQ8. Theme mapping: `glow -s` takes a style name or JSON path, and `bat --theme <theme>` is documented in `~/.cache/rex-md/help/bat.txt`. Default: pass theme only to `glow` and `bat`; `mdfried` takes its theme from its own config file, so the setting is ignored there.
+- OQ8. Theme mapping: `glow -s` takes a style name or JSON path, and `bat --theme <theme>` is documented in `~/.cache/rex-markdown/help/bat.txt`. Default: pass theme only to `glow` and `bat`; `mdfried` takes its theme from its own config file, so the setting is ignored there.
 - OQ10. How the module finds a binary: the server PATH is not enough (mise installs are off it), and `io.popen` is disabled. Default: check candidate absolute paths with `io.open` over the search dirs, falling back to a `rex.exec` lookup if the docs show `os.getenv` is unavailable. Pick at build time from the docs; no new setting.
-- OQ9. Test runner for pure-Lua unit tests. Default: LuaJIT or Lua 5.1 installed through `mise` into `~/.cache/rex-md`; if neither installs, fall back to running the pure tests through a `rex do` script. License: none chosen, no LICENSE file.
+- OQ9. Test runner for pure-Lua unit tests. Default: LuaJIT or Lua 5.1 installed through `mise` into `~/.cache/rex-markdown`; if neither installs, fall back to running the pure tests through a `rex do` script. License: none chosen, no LICENSE file.
 
 ### Risks
 
-- Overlap with `rdxt_open` is the main risk. If a user only wants `rdxt`, rex-md adds little; DESIGN.md says so plainly and states the added value (fallbacks, path argument, re-open-last, one settings table).
+- Overlap with `rdxt_open` is the main risk. If a user only wants `rdxt`, rex-markdown adds little; DESIGN.md says so plainly and states the added value (fallbacks, path argument, re-open-last, one settings table).
 - `mddog` output is image tiles, so its look and reload are untested here; with `@latest`, mise resolves 1.3.0 which has no Linux asset, so docs must pin the v1.4.0 tag.
 - Rex is `0.1.0-preview.22`; API names may change. Citations next to each `rex.*` call make drift easy to spot.
 
@@ -166,9 +166,9 @@ None block implementation. Each default is the safest choice and is revisited on
 ## Output Structure
 
 ```text
-rex-md/
+rex-markdown/
   lua/
-    rex-md.lua            module: pure core plus thin Rex layer
+    rex-markdown.lua            module: pure core plus thin Rex layer
   tests/
     core_test.lua         pure-Lua tests (config, adapters, argv builder)
     rex/
@@ -192,11 +192,11 @@ rex-md/
 - **Goal:** Create the repo layout and the pure part of the module: `setup{}` merge and validation, and the adapter table for the default chain.
 - **Requirements:** R4, R6, R10, R11; KTD2, KTD9.
 - **Dependencies:** none.
-- **Files:** `lua/rex-md.lua`, `tests/core_test.lua`, `.gitignore`.
+- **Files:** `lua/rex-markdown.lua`, `tests/core_test.lua`, `.gitignore`.
 - **Approach:**
   - Define defaults: `renderers`, `width` (nil), `theme` (nil), `auto_reload` (true), `glob` (`*.md`), `root` (nil), `path_search` (extra dirs).
   - Validate unknown renderer names and wrong types with a clear error from `setup`.
-  - Adapters for `rdxt`, `mddog` (binary `mdd`), `mdfried`, `glow`, `mdcat`, `bat`, `cat`, each declaring flags only after confirming them in `~/.cache/rex-md/help/*.txt`.
+  - Adapters for `rdxt`, `mddog` (binary `mdd`), `mdfried`, `glow`, `mdcat`, `bat`, `cat`, each declaring flags only after confirming them in `~/.cache/rex-markdown/help/*.txt`.
 - **Patterns to follow:** adapter-as-data shape in KTD2.
 - **Test scenarios:**
   - Happy path: `setup{}` with no arguments yields the documented defaults and the default chain order.
@@ -211,7 +211,7 @@ rex-md/
 - **Goal:** Turn adapter, settings, file path, and discovered binary paths into an argv, wrapping with `watchexec` when reload is wanted and the renderer lacks it.
 - **Requirements:** R4, R5, R6, R7, R8; KTD3, KTD4, KTD5, KTD6.
 - **Dependencies:** U1.
-- **Files:** `lua/rex-md.lua`, `tests/core_test.lua`.
+- **Files:** `lua/rex-markdown.lua`, `tests/core_test.lua`.
 - **Approach:**
   - A pure `resolve(chain, probe)` takes an injected `probe(name)` returning an absolute path or nil, plus a `config_has(font_family)` probe, and returns the chosen adapter, its argv, and a list of `{name, reason}` skips.
   - The Rex layer later supplies the real probe (U3); tests supply a stub.
@@ -233,18 +233,18 @@ rex-md/
 - **Goal:** Register `md_open`, `md_pick`, `md_reopen` through `rex.action`, find files, pick, open the split, persist the last file, and refuse remote hosts.
 - **Requirements:** R1, R2, R3, R5, R9, R10, R11; KTD5, KTD7, KTD8.
 - **Dependencies:** U1, U2.
-- **Files:** `lua/rex-md.lua`, `examples/init-snippet.lua`, `tests/rex/smoke.sh`, `tests/rex/fake-renderer.sh`.
+- **Files:** `lua/rex-markdown.lua`, `examples/init-snippet.lua`, `tests/rex/smoke.sh`, `tests/rex/fake-renderer.sh`.
 - **Approach:**
   - `setup{}` returns the module and registers the three actions. No Rex API call runs at load time (docs: load time has no client).
   - File list: `rex.exec{"rg","--files","-g",glob}` with `cwd`, capped at 2000 items for `rex.ui.pick`, sorted so plans and top-level docs come first; picker runs only inside the action's `run`.
   - Split: `rex.session.new_split` anchored on the invoking block (omit `anchor_id` when the context has no block id, which splits the focused block), `shell = "none"`, `cwd` set to the file's directory, `exit.on_completion = false`, `focus = false`, label `md`.
   - Binary lookup runs in the action (`rex.exec` of a lookup over the search dirs), cached for the action's lifetime only.
-  - Persist the last path to `~/.cache/rex-md/last`; `md_reopen` with no last file reports that plainly.
+  - Persist the last path to `~/.cache/rex-markdown/last`; `md_reopen` with no last file reports that plainly.
   - Cite the Rex docs section next to each `rex.*` call (R11).
-- **Patterns to follow:** the confirmed `probe/probe_split.lua` shape in `~/.cache/rex-md/probe/`.
+- **Patterns to follow:** the confirmed `probe/probe_split.lua` shape in `~/.cache/rex-markdown/probe/`.
 - **Test scenarios:**
   - Integration: `rex config check` on a scratch init that loads the module passes.
-  - Integration: in a `spike-rex-md` session, `rex do <init> --action md_open path=<sample.md>` returns a new block id, the block runs the chosen renderer (confirmed by `rex block capture`), and the invoking block keeps focus.
+  - Integration: in a `spike-rex-markdown` session, `rex do <init> --action md_open path=<sample.md>` returns a new block id, the block runs the chosen renderer (confirmed by `rex block capture`), and the invoking block keeps focus.
   - Integration: with a stub renderer chain (`fake-renderer.sh` that prints its argv), the captured pane text shows the expected argv, proving command building end to end without depending on a real renderer.
   - Integration: appending a line to the sample file while a `watchexec`-wrapped stub or `glow` runs updates the capture within 10 s.
   - Edge case: `renderer=glow` forces `glow` even when an earlier chain entry is installed; `renderer=nope` returns an error naming the valid names and opens no split.
@@ -252,7 +252,7 @@ rex-md/
   - Edge case: `md_reopen` before any open reports "no previous file".
   - Error path: all renderers unavailable returns the skip list and opens no split.
   - Error path: a remote context returns the refusal message and writes no state file.
-- **Verification:** the smoke script leaves zero sessions labelled `spike-rex-md` (`rex ls`), and nothing under `/tmp` or `~/.config/rex` was touched.
+- **Verification:** the smoke script leaves zero sessions labelled `spike-rex-markdown` (`rex ls`), and nothing under `/tmp` or `~/.config/rex` was touched.
 
 ### U4. Documentation and prior-art record
 
@@ -264,7 +264,7 @@ rex-md/
   - README: what it is, a three-line install into the user's own `init.lua`, the settings table, the three actions, the renderer chain with install hints via `mise` (pin `mddog` to the v1.4.0 tag; `mdfried` needs `font_family`), and a Verified/UNTESTED table (kitty painting on Linux clients, `rdxt` and `mddog` reload, `mddog` appearance).
   - DESIGN.md: architecture, KTDs in short form, the "Prior art and libraries" section with adopted and rejected items and reasons (see below), the overlap risk with `rdxt_open`, and the Swift explanation.
   - Prior art content: adopt `glow`, `mdfried`, `mdcat`, `bat`, `watchexec`, `rdxt`, `mddog` as runtime tools; adopt `rex.ui.pick` and `rex.exec` over custom UI; reject `glamour`, `pulldown-cmark`, `comrak`, and `notify` as direct dependencies (the tools above already embed them and the module is Lua); reject `frogmouth` as a default; reject `rexweb`, `rex-browser`, and `milo` as out of scope or macOS-only; note `rex-typst` and `rexpad` as prior art only.
-- **Test expectation:** none -- documentation. Verification is a read-through checking that every UNTESTED claim in README matches the evidence labels in `~/.cache/rex-md/research.md`.
+- **Test expectation:** none -- documentation. Verification is a read-through checking that every UNTESTED claim in README matches the evidence labels in `~/.cache/rex-markdown/research.md`.
 - **Verification:** each flag or option named in the docs appears in a `--help` capture or the Rex docs; DESIGN.md contains the exact heading "Prior art and libraries".
 
 ---
@@ -273,15 +273,15 @@ rex-md/
 
 | Check | Command or method | Applies to |
 |---|---|---|
-| Pure unit tests | Lua 5.1-compatible interpreter installed through `mise`, run on `tests/core_test.lua`, with `TMPDIR=~/.cache/rex-md/tmp` | U1, U2 |
-| Config validity | `rex config check <scratch init that loads lua/rex-md.lua>` | U1, U3 |
-| Action smoke | `tests/rex/smoke.sh`: creates a `spike-rex-md` session (`--keep-open` when inspecting), runs `rex do <init> --action NAME k=v`, captures the block, then `rex session kill` | U3 |
-| Doc accuracy | Manual read against `~/.cache/rex-md/help/*.txt` and the Rex docs | U4 |
+| Pure unit tests | Lua 5.1-compatible interpreter installed through `mise`, run on `tests/core_test.lua`, with `TMPDIR=~/.cache/rex-markdown/tmp` | U1, U2 |
+| Config validity | `rex config check <scratch init that loads lua/rex-markdown.lua>` | U1, U3 |
+| Action smoke | `tests/rex/smoke.sh`: creates a `spike-rex-markdown` session (`--keep-open` when inspecting), runs `rex do <init> --action NAME k=v`, captures the block, then `rex session kill` | U3 |
+| Doc accuracy | Manual read against `~/.cache/rex-markdown/help/*.txt` and the Rex docs | U4 |
 
 Run installs and anything slow in the background and do not poll. Never run against the user's live sessions; never focus, move, or close a session the run did not create.
 
 ## Definition of Done
 
-- Global: all four units complete; checks above pass or are recorded as UNTESTED with the reason; no edits outside `~/Code/rex-md` and `~/.cache/rex-md`; no remote, push, publish, or LICENSE; every commit subject starts with a Gitmoji and ends with the `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` trailer.
+- Global: all four units complete; checks above pass or are recorded as UNTESTED with the reason; no edits outside `~/Code/rex-markdown` and `~/.cache/rex-markdown`; no remote, push, publish, or LICENSE; every commit subject starts with a Gitmoji and ends with the `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` trailer.
 - Per unit: U1 and U2 pass their pure scenarios; U3 passes the smoke script with sessions cleaned up; U4's README has the Verified/UNTESTED table and DESIGN.md has "Prior art and libraries".
-- Cleanup: scratch scripts, abandoned experiments, and leftover `spike-rex-md` sessions are removed.
+- Cleanup: scratch scripts, abandoned experiments, and leftover `spike-rex-markdown` sessions are removed.

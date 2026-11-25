@@ -1,8 +1,8 @@
 ---
-title: Rex Lua platform gotchas and what review caught in rex-md
+title: Rex Lua platform gotchas and what review caught in rex-markdown
 date: 2026-11-24
 category: integration-issues
-module: rex-md
+module: rex-markdown
 problem_type: integration_issue
 component: tooling
 symptoms:
@@ -17,11 +17,11 @@ retire_when: "Rex leaves preview (0.1.0-preview.22 today). Re-read the Lua, Lua 
 tags: [rex, lua, prompts, events, watchexec, kitty-graphics, renderer-fallback]
 ---
 
-# Rex Lua platform gotchas and what review caught in rex-md
+# Rex Lua platform gotchas and what review caught in rex-markdown
 
 ## Context
 
-rex-md is a Lua module that opens Markdown in a Rex split. Building it showed which platform rules are easy to
+rex-markdown is a Lua module that opens Markdown in a Rex split. Building it showed which platform rules are easy to
 get wrong, and an independent review found real defects in the first version. Each item below is either
 protected by a test in `tests/core_test.lua` or `tests/rex/smoke.sh`, or it has no test and the text here is
 the only record. The fixes are in commits c03b70b and a039807 (local, not pushed).
@@ -37,7 +37,7 @@ the only record. The fixes are in commits c03b70b and a039807 (local, not pushed
   from `run`. Probes such as `rex.block.call` are fine inside `pcall` (line 486) because they do not prompt.
 - **Event scope is one session by default.** Lua Events, "Event Scope": a `rex do` script hears only the
   session it ran in or the one named with `-s`; `--all` hears every session. `rex.on` belongs in `rex do`
-  scripts, and handlers must be registered while the script first runs. rex-md registers no handlers. Block
+  scripts, and handlers must be registered while the script first runs. rex-markdown registers no handlers. Block
   events need `rex events -s SESSION --json` when inspecting from outside. A watcher written against the
   wrong scope fails silently.
 - **No shell in `rex.exec`, no `io.popen`.** Commands are argv lists. Actions time out at 30 s, so every
@@ -83,7 +83,7 @@ type check that does not open the path.
 
 ## When to Apply
 
-- Adding a prompt, `rex.on` handler or watcher to rex-md.
+- Adding a prompt, `rex.on` handler or watcher to rex-markdown.
 - Adding a renderer adapter or changing the default chain.
 - Passing any file name to a child process.
 

@@ -1,11 +1,11 @@
--- Pure-Lua tests for the rex-md core: config merge, adapter table, command builder
+-- Pure-Lua tests for the rex-markdown core: config merge, adapter table, command builder
 -- and renderer resolution. No Rex server is involved.
 --
 -- Run from anywhere:  lua5.1 tests/core_test.lua   (LuaJIT works too)
 
 local here = (arg and arg[0] or ""):match("^(.*)/tests/[^/]*$") or "."
 package.path = here .. "/lua/?.lua;" .. here .. "/lua/?/init.lua;" .. package.path
-local M = require("rex-md")
+local M = require("rex-markdown")
 
 local failures, total = 0, 0
 

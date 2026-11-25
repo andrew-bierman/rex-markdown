@@ -1,6 +1,6 @@
-# rex-md design
+# rex-markdown design
 
-rex-md is one Lua module for Rex. It adds a Markdown picker, opens the chosen file in a split beside the
+rex-markdown is one Lua module for Rex. It adds a Markdown picker, opens the chosen file in a split beside the
 current pane, and keeps it live-reloading while an agent edits it. It does not render Markdown. Every
 rendering concern goes to an existing, maintained tool, and the module only chooses, builds a command and
 opens a split.
@@ -13,7 +13,7 @@ means not observed.
 
 A Rex block is a terminal. There is no way to put HTML, an image widget or a native view in a pane through
 the Lua API, and the docs describe one block creator for shells and two others for onboarding and tunnels.
-So "show Markdown" means "run a program in a terminal block that draws Markdown". That is all rex-md does.
+So "show Markdown" means "run a program in a terminal block that draws Markdown". That is all rex-markdown does.
 
 This is also why the neighbouring Rex projects contain Swift. `rexweb` (acoyfellow/rexweb) is a macOS app
 that follows the layout read from Rex's API and floats a real WebKit window over a pane. `rex-browser` in
@@ -30,10 +30,10 @@ rex do md_open / md_pick / md_reopen
   -> resolve a renderer: first usable one in the chain (or the one named by renderer=)
   -> build argv, wrapped in watchexec when the renderer has no reload of its own
   -> rex.session.new_split with a terminal block that runs it
-  -> remember the file under ~/.cache/rex-md/last, report which renderer ran and what was skipped
+  -> remember the file under ~/.cache/rex-markdown/last, report which renderer ran and what was skipped
 ```
 
-`lua/rex-md/init.lua` has two layers in one file. The top half is pure Lua: settings, the adapter table, the
+`lua/rex-markdown/init.lua` has two layers in one file. The top half is pure Lua: settings, the adapter table, the
 command builder and renderer resolution. It never touches the global `rex`, so `tests/core_test.lua` runs it
 under a stock Lua 5.1. The bottom half registers the actions and is the only code that calls Rex.
 
@@ -61,12 +61,12 @@ under a stock Lua 5.1. The bottom half registers the actions and is the only cod
   `os.getenv` (both confirmed available inside actions).
 - **A found binary must also run.** Each candidate is run once with a cheap flag (`--version`, `-V`) before it
   is chosen. This matters: a mise shim exists for any tool ever installed, and on this machine the shims for
-  `mdd`, `mdfried`, `mdcat` and `watchexec` exist but fail with "No version is set". Without the probe rex-md
+  `mdd`, `mdfried`, `mdcat` and `watchexec` exist but fail with "No version is set". Without the probe rex-markdown
   would open a pane that prints an error. With it, the renderer is skipped and the notice says why.
 - **`mdfried` is skipped without a configured font.** On first run it blocks on an interactive font prompt.
   With `font_family` set in `~/.config/mdfried/config.toml` it starts straight into the document.
 - **Last file is a module variable plus a file.** Rex has no state API in its docs. `io.open` writes work in
-  actions (confirmed) and `io.popen` is disabled (confirmed), so the file lives under `~/.cache/rex-md/`, which
+  actions (confirmed) and `io.popen` is disabled (confirmed), so the file lives under `~/.cache/rex-markdown/`, which
   is the only place the module writes.
 - **Graphics renderers stay in the chain, behind a text fallback.** Rex's terminal accepts kitty graphics
   queries (confirmed), but whether the clients attached here paint pixels is untested.
@@ -108,9 +108,9 @@ rejected and why.
 ### Overlap with `rdxt_open`, the main risk
 
 `rdxt` already ships a Rex action, `rdxt_open`, that runs `rdxt list --json` through `rex.ui.pick` and opens
-the result in a split or float. If you only want `rdxt`, rex-md adds little. What it adds is: renderer
+the result in a split or float. If you only want `rdxt`, rex-markdown adds little. What it adds is: renderer
 fallbacks across several tools, one settings table (width, theme, glob, reload), a path argument so an agent
-can run `rex do md_open path=...`, a per-call `renderer=` override, and `md_reopen`. rex-md also never edits
+can run `rex do md_open path=...`, a per-call `renderer=` override, and `md_reopen`. rex-markdown also never edits
 your `init.lua`; `rdxt setup` does. It can use `rdxt` as its first renderer, so the two are complementary.
 
 ## Renderer facts used by the adapters
@@ -145,7 +145,7 @@ shows the original block still focused and a horizontal split at ratio 0.5.
 
 ## Known gaps
 
-- Each open adds a split. Replacing an earlier rex-md pane needs a block-close or send-input API that this
+- Each open adds a split. Replacing an earlier rex-markdown pane needs a block-close or send-input API that this
   design has not verified.
 - Local only. `rex.exec`, `io.open` and the renderers all run on the Rex server's machine, so the actions
   refuse when `ctx.server` is set.
