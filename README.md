@@ -12,12 +12,13 @@ You need:
 
 - Rex (built and tested against `0.1.0-preview.22`).
 - At least one renderer. `cat` is always there. [glow](https://github.com/charmbracelet/glow) renders best.
+- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path. Opening a named file works without it.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
 
-With mise, this installs both and makes them active:
+Install the picker, formatted view, and reload tools with mise:
 
 ```sh
-mise use -g glow watchexec
+mise use -g ripgrep glow watchexec
 ```
 
 Clone the plugin where Rex can find it:
