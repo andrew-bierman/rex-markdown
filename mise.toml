@@ -16,6 +16,5 @@ description = "Load the plugin from this checkout with rex config check (scratch
 run = "bash tests/check.sh"
 
 [tasks.smoke]
-description = "Rex smoke tests in a throwaway session (needs rex, watchexec, glow)"
-env = { TMPDIR = "{{env.HOME}}/.cache/rex-markdown/tmp" }
+description = "Isolated Rex smoke tests (needs rex, Python 3.9+, rg, jq, optional watchexec and glow)"
 run = "bash tests/rex/smoke.sh"

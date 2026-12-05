@@ -166,7 +166,7 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 | `md_pick` file listing, ordering and opening the choice | Verified, but with `rex.ui.pick` replaced by a stub that picks the first item | smoke test |
 | The real picker UI in a Rex app (`rex.ui.pick`) | UNTESTED | `rex do` shows the question on every connected app, so it was not run against live apps |
 | Refusal when the action runs against a remote host (`ctx.server`) | UNTESTED | Only the `is_remote` check is unit-tested; no remote host was available |
-| Picker root taken from the invoking pane's working directory | UNTESTED | The field was absent in a throwaway session, so only the fallbacks ran |
+| Picker root comes from the invoking pane's working directory | Verified on macOS with Rex preview.25 (API 24) | Headless picker fixture selects and renders the file from that directory. Cancellation leaves the pane count and reopen state unchanged |
 | `rdxt` as a renderer, including its reload | UNTESTED | Not installed here |
 | `mddog` through rex-markdown: appearance and reload | UNTESTED | It stays running in a pane, but its output is image tiles; reload is read from its source only |
 | `mdfried` through rex-markdown | UNTESTED | The adapter and `--watch` flag follow its `--help`; running it directly in a pane worked, through rex-markdown it was not run |
@@ -184,7 +184,7 @@ mise run check   # rex config check on a scratch init that loads this checkout
 mise run smoke   # Rex smoke tests in a throwaway session "rex-markdown-test"
 ```
 
-Scratch output goes under `~/.cache/rex-markdown`, never `/tmp`. Planning notes from the first build are in [docs/history/](docs/history/). Rex docs this uses: [Custom Actions](https://www.superlogical.com/rex/docs/customize/actions.md), [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui.md), [Lua API](https://www.superlogical.com/rex/docs/reference/lua.md), [Configuration File](https://www.superlogical.com/rex/docs/customize/config.md).
+The isolated smoke command is `bash tests/rex/smoke.sh` with Rex, Python 3.9+, ripgrep and jq on PATH. It uses a private Unix socket and temporary home. It verifies fixture session cleanup and checks that the socket refuses connections after shutdown. Watcher and real-renderer checks report skips if their tools are unavailable. CI runs the portable Lua suite. Planning notes from the first build are in [docs/history/](docs/history/). Rex docs this uses: [Custom Actions](https://www.superlogical.com/rex/docs/customize/actions.md), [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui.md), [Lua API](https://www.superlogical.com/rex/docs/reference/lua.md), [Configuration File](https://www.superlogical.com/rex/docs/customize/config.md).
 
 ## Related projects
 
