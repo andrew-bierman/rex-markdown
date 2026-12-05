@@ -1,0 +1,25 @@
+name: Release checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build verified Lua 5.1.5 in runner scratch space
+        run: |
+          curl --fail --silent --show-error --location https://www.lua.org/ftp/lua-5.1.5.tar.gz -o "$RUNNER_TEMP/lua.tar.gz"
+          echo "2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333  $RUNNER_TEMP/lua.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/lua.tar.gz" -C "$RUNNER_TEMP"
+          make -j1 -C "$RUNNER_TEMP/lua-5.1.5/src" generic
+      - name: Lua renderer tests and smoke syntax
+        run: |
+          "$RUNNER_TEMP/lua-5.1.5/src/lua" tests/core_test.lua
+          for fixture in tests/check.sh tests/rex/smoke.sh; do bash -n "$fixture"; done

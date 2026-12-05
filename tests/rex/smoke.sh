@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Smoke tests for rex-markdown against a real Rex server, in a throwaway session labelled rex-markdown-test.
-#
-#   tests/rex/smoke.sh
-#
-# What it touches: a new session it creates and kills itself, scratch files under
-# ~/.cache/rex-markdown/smoke, and ~/.cache/rex-markdown/last (rex-markdown's own state file). It never reads or
-# writes ~/.config/rex, never uses /tmp, and never touches any session it did not create.
-#
-# Needs: rex, mise (for a working watchexec), glow. Checks that need a missing tool are skipped
-# and reported as SKIP, never counted as passes.
-
+# Start the test's private server before any Rex command in the fixture runs.
+if [[ ${REX_TEST_SOCKET:-} != "$HOME/rex.sock" || ! -S "$HOME/rex.sock" ||
+      $(command -v rex) != "$HOME/bin/rex" ]]; then
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  exec python3 -I "$here/../isolated-rex.py" bash "$here/smoke.sh" "$@"
+fi
 set -u
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -29,7 +24,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SESSION=$(rex session new "$LABEL" --keep-open --json | sed -n 's/.*"session_id": "\([^"]*\)".*/\1/p' | head -n 1)
+SESSION=$(rex session new "$LABEL" -c "$SCRATCH" --shell=none --keep-open --json -- sleep 600 | sed -n 's/.*"session_id": "\([^"]*\)".*/\1/p' | head -n 1)
 if [ -z "$SESSION" ]; then echo "could not create a throwaway session"; exit 2; fi
 echo "session $SESSION ($LABEL)"
 INITIAL_BLOCK=$(rex block ls -s "$SESSION" -q --short=false | head -n 1)
@@ -185,7 +180,7 @@ fi
 # 7b. Unsafe inputs: FIFO, directory, and a shell-hostile file name.
 before=$(block_count)
 mkfifo "$SCRATCH/fifo.md" 2>/dev/null
-out=$(timeout 40 bash -c "$(declare -f rexdo); SESSION=$SESSION SCRATCH=$SCRATCH; rexdo force md_open path=$SCRATCH/fifo.md")
+out=$(rexdo force md_open path="$SCRATCH/fifo.md")
 if echo "$out" | grep -q 'not a regular file' && [ "$(block_count)" -eq "$before" ]; then
   ok "a FIFO is rejected without blocking"
 else
@@ -259,6 +254,41 @@ $SCRATCH/repo/src/notes.md" ] && echo "$out" | grep -q '"path":"'"$SCRATCH"'/rep
   ok "md_pick lists the repo's Markdown (top-level and plans first) and opens the choice"
 else
   bad "md_pick" "$out | items: $(cat "$SCRATCH/pick-items.txt" 2>/dev/null)"
+fi
+
+# The invoking pane has a different cwd from the session. Only its files belong in the picker.
+mkdir -p "$SCRATCH/pane-root"
+printf '# Pane-root marker\n' > "$SCRATCH/pane-root/invoking.md"
+pane=$(rex run -s "$SESSION" --label picker-origin --focus=false --shell=none \
+  -c "$SCRATCH/pane-root" --json -- sleep 600 | jq -er '.block_ids[0]')
+make_init cwd_pick '
+rex.ui.pick = function(spec)
+  assert(#spec.items == 1, "picker should only see invoking-pane files")
+  assert(spec.items[1].title == "invoking.md", spec.items[1].id)
+  if os.getenv("REX_MARKDOWN_TEST_CANCEL") == "1" then return nil end
+  return spec.items[1].id
+end
+require("rex-markdown").setup{ renderers = { "cat" }, auto_reload = false }
+'
+invoke_picker() {
+  REX_MARKDOWN_TEST_CANCEL=$1 rex do -s "$SESSION" -b "$pane" "$SCRATCH/cwd_pick.lua" --action md_pick
+}
+before=$(block_count)
+expected="$(cd "$SCRATCH/pane-root" && pwd -P)/invoking.md"
+previous=$(cat "$HOME/.cache/rex-markdown/last")
+if out=$(invoke_picker 1) && [ "$(block_count)" -eq "$before" ] &&
+   [ "$(cat "$HOME/.cache/rex-markdown/last")" = "$previous" ]; then
+  ok "cancel from a different pane cwd opens nothing and preserves reopen state"
+else
+  bad "picker cancel from invoking pane" "$out"
+fi
+if out=$(invoke_picker 0) && picker_block=$(echo "$out" | jq -er '.block_id') &&
+   [ "$(echo "$out" | jq -er '.path')" = "$expected" ] &&
+   [ "$(block_count)" -eq $((before + 1)) ] &&
+   wait_for "$picker_block" 'Pane-root marker' 5; then
+  ok "picker opens and renders the Markdown from the invoking pane cwd"
+else
+  bad "picker selection from invoking pane" "$out"
 fi
 
 # 10. Cleanup check happens after the trap kills the session; do it explicitly here too.
