@@ -269,7 +269,13 @@ make_init cwd_pick '
 rex.ui.pick = function(spec)
   assert(#spec.items == 1, "picker should only see invoking-pane files")
   assert(spec.items[1].title == "invoking.md", spec.items[1].id)
-  if os.getenv("REX_MARKDOWN_TEST_CANCEL") == "1" then return nil end
+  local cancelled = os.getenv("REX_MARKDOWN_TEST_CANCEL")
+  if cancelled and cancelled ~= "" then
+    local marker = assert(io.open(cancelled, "w"))
+    marker:write(spec.items[1].id, "\n")
+    marker:close()
+    return nil
+  end
   return spec.items[1].id
 end
 require("rex-markdown").setup{ renderers = { "cat" }, auto_reload = false }
@@ -280,13 +286,15 @@ invoke_picker() {
 before=$(block_count)
 expected="$(cd "$SCRATCH/pane-root" && pwd -P)/invoking.md"
 previous=$(cat "$HOME/.cache/rex-markdown/last")
-if out=$(invoke_picker 1) && [ "$(block_count)" -eq "$before" ] &&
+marker="$SCRATCH/cancelled-item"
+if out=$(invoke_picker "$marker") && [ "$(cat "$marker" 2>/dev/null)" = "$expected" ] &&
+   [ "$(block_count)" -eq "$before" ] &&
    [ "$(cat "$HOME/.cache/rex-markdown/last")" = "$previous" ]; then
   ok "cancel from a different pane cwd opens nothing and preserves reopen state"
 else
   bad "picker cancel from invoking pane" "$out"
 fi
-if out=$(invoke_picker 0) && picker_block=$(echo "$out" | jq -er '.block_id') &&
+if out=$(invoke_picker "") && picker_block=$(echo "$out" | jq -er '.block_id') &&
    [ "$(echo "$out" | jq -er '.path')" = "$expected" ] &&
    [ "$(block_count)" -eq $((before + 1)) ] &&
    wait_for "$picker_block" 'Pane-root marker' 5; then
