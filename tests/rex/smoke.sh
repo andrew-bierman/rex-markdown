@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Start the test's private server before any Rex command in the fixture runs.
+if [[ ${1:-} != --fixture ]]; then
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  exec python3 -I "$here/../isolated-rex.py" bash "$here/smoke.sh" --fixture "$@"
+fi
 if [[ ${REX_TEST_SOCKET:-} != "$HOME/rex.sock" || ! -S "$HOME/rex.sock" ||
       $(command -v rex) != "$HOME/bin/rex" ]]; then
-  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-  exec python3 -I "$here/../isolated-rex.py" bash "$here/smoke.sh" "$@"
+  echo "Missing isolated Rex fixture" >&2
+  exit 2
 fi
+shift
 set -u
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -24,7 +28,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SESSION=$(rex session new "$LABEL" -c "$SCRATCH" --shell=none --keep-open --json -- sleep 600 | sed -n 's/.*"session_id": "\([^"]*\)".*/\1/p' | head -n 1)
+SESSION=$(rex session new "$LABEL" -c "$SCRATCH" --shell=none --keep-open --json -- sleep 600 | jq -er '.session_id')
 if [ -z "$SESSION" ]; then echo "could not create a throwaway session"; exit 2; fi
 echo "session $SESSION ($LABEL)"
 INITIAL_BLOCK=$(rex block ls -s "$SESSION" -q --short=false | head -n 1)
@@ -35,9 +39,9 @@ ln -sf "$REPO/tests/rex/fake-renderer.sh" "$SCRATCH/stubs/cat-stub"
 printf '#!/bin/sh\necho "broken stub" >&2\nexit 1\n' > "$SCRATCH/stubs/mdd"
 chmod +x "$SCRATCH/stubs/mdd"
 
-# A working watchexec: the mise shim on PATH may have no active version, so use the install itself.
+# The launcher strips mise's user config. A working pinned binary can arrive on PATH.
 WX_DIR=""
-if WX_BIN=$(mise which --tool=watchexec@2.8.0 watchexec 2>/dev/null) && [ -x "$WX_BIN" ]; then
+if WX_BIN=$(command -v watchexec) && "$WX_BIN" --version 2>/dev/null | grep -qE '^watchexec 2\.8\.0([[:space:]]|$)'; then
   WX_DIR=$(dirname "$WX_BIN")
 fi
 
@@ -96,7 +100,7 @@ if [ -n "$WX_DIR" ]; then
     && ok "pane shows watchexec running the stub glow on the file, without the pager flag" \
     || bad "pane argv under watchexec" "$(capture "$blk")"
 else
-  skp "watchexec 2.8.0 not installed via mise; wrapper and reload checks skipped"
+  skp "watchexec 2.8.0 not on PATH; wrapper and reload checks skipped"
 fi
 
 # 3. Reload: appending to the file re-runs the renderer in the pane within 10 seconds.
@@ -132,7 +136,7 @@ if [ -n "$WX_DIR" ] && command -v glow >/dev/null; then
   echo "MARKER-ONE" >> "$SAMPLE"
   wait_for "$rblk" "MARKER-ONE" 10 && ok "real glow re-rendered after an append" || bad "real glow reload" "$(capture "$rblk")"
 else
-  skp "real glow reload check (needs glow and mise watchexec)"
+  skp "real glow reload check (needs glow and watchexec 2.8.0)"
 fi
 
 # 6. Fallback: a missing renderer and a binary that is present but broken are skipped and reported.
@@ -212,7 +216,7 @@ if [ -n "$WX_DIR" ]; then
     bad "shell injection" "$out | $(ls "$INJ")"
   fi
 else
-  skp "shell-injection check (needs mise watchexec)"
+  skp "shell-injection check (needs watchexec 2.8.0)"
 fi
 
 # 7c. A dead shim earlier in the search path must not hide a working binary later in it.

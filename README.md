@@ -149,9 +149,9 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 - **Graphics renderers are unproven here.** Rex's terminal answers kitty graphics queries, but whether your client paints the pixels is not something this project could check. `renderer=glow` is the escape hatch.
 - **No auto-install** of missing renderers and no layout settings; the split is fixed.
 - **Rex is a preview** (`0.1.0-preview.22`). API names may change; every `rex.*` call in `lua/rex-markdown/init.lua` has a comment naming the docs section it relies on.
-- **Tested on one Linux machine only.**
+- **Tested headlessly on Linux and macOS.**
 
-"Verified" below means observed on that machine by `tests/rex/smoke.sh` (22 checks, throwaway Rex session) or `tests/core_test.lua` (36 tests). Everything else is UNTESTED.
+"Verified" below means observed in the headless `tests/rex/smoke.sh` suite or the 36 tests in `tests/core_test.lua`. The macOS run used Rex preview.25 (API 24).
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
