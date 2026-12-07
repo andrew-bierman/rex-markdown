@@ -112,5 +112,8 @@ if __name__ == "__main__":
     if rex is None:
         raise SystemExit("Rex is required on PATH (verified with preview.25 / API 24)")
     # A short path leaves space under Unix socket pathname limits on macOS and Linux.
-    with tempfile.TemporaryDirectory(prefix="rex-test-", dir="/tmp") as tmp:
-        raise SystemExit(run(Path(tmp), os.path.abspath(rex), sys.argv[1:]))
+    parent = os.environ.get("TMPDIR", "/tmp")
+    if not parent:
+        raise SystemExit("TMPDIR must name an existing directory")
+    with tempfile.TemporaryDirectory(prefix="rex-test-", dir=parent) as tmp:
+        raise SystemExit(run(Path(tmp).absolute(), os.path.abspath(rex), sys.argv[1:]))
