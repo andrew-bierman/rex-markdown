@@ -2,7 +2,7 @@
 
 **Evidence date:** 2026-12-07 UTC. **Target:** 8 AM Mountain Time, calendar date pending confirmation by the run operator. **Go-live:** pending.
 
-The branch is based on refreshed `origin/main` at [`1d93cc1`](https://github.com/andrew-bierman/rex-markdown/commit/1d93cc157da8e23438dc7584b1852994d91074a8), which includes [PR #2](https://github.com/andrew-bierman/rex-markdown/pull/2). The baseline [Release checks fixtures job](https://github.com/andrew-bierman/rex-markdown/actions/runs/47563228259/job/145809058259) passed. The PR disposition refresh at 03:10 UTC found zero [open PRs](https://github.com/andrew-bierman/rex-markdown/pulls?q=is%3Apr+is%3Aopen). Gas City evidence for originating bead `rxmd-g7by` lives in the go-live inventory, PR dispositions, launch queue and branch proof artifacts.
+The branch is based on refreshed `origin/main` at [`1d93cc1`](https://github.com/andrew-bierman/rex-markdown/commit/1d93cc157da8e23438dc7584b1852994d91074a8), which includes [PR #2](https://github.com/andrew-bierman/rex-markdown/pull/2). The baseline [Release checks fixtures job](https://github.com/andrew-bierman/rex-markdown/actions/runs/47563228259/job/145809058259) passed. The PR disposition refresh at 03:10 UTC found zero [open PRs](https://github.com/andrew-bierman/rex-markdown/pulls?q=is%3Apr+is%3Aopen). Gas City evidence for originating bead `rxmd-g7by` lives in the go-live inventory, PR dispositions, launch queue and branch proof artifacts. The 2026-12-07 02:53–02:55 UTC inventory found zero open issues and zero open milestones. [Open issues](https://github.com/andrew-bierman/rex-markdown/issues?q=is%3Aissue+is%3Aopen) · [Open milestones](https://github.com/andrew-bierman/rex-markdown/milestones?state=open)
 
 ## Shipped capabilities
 
