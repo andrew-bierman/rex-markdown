@@ -15,6 +15,17 @@ You need:
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path. Opening a named file works without it.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
 
+One command installs the latest release into `~/.config/rex/plugins/rex-markdown` and prints the `init.lua` lines to add. It never edits `init.lua`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rex-markdown/main/install.sh | bash
+```
+
+Or, from a clone: `bash install.sh`. Re-running it updates the plugin. Pin a version with `REF=v0.1.0 bash install.sh`; use another Rex config directory with `REX_CONFIG_DIR=...`. The installer is tested against a throwaway directory (`tests/install.sh`); the `curl` one-liner has not been run, because this repository is private for now.
+
+<details>
+<summary>Manual install</summary>
+
 Install the picker, formatted view, and reload tools with mise:
 
 ```sh
@@ -44,6 +55,8 @@ rex config check && rex config reload
 ```
 
 `rex config check` validates your whole `init.lua` and should report 3 actions and no complaints. The actions only exist after the reload. If `rex do md_open` says `no action named md_open`, the snippet is missing or the reload did not run. Confirm with `rex actions | grep md_`. The `package.path` line is only needed because the plugin lives outside your config directory. `examples/init-snippet.lua` has the same lines with every setting listed.
+
+</details>
 
 ## Quick start
 
@@ -181,6 +194,7 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 mise install     # pinned watchexec and glow, used by the smoke test
 mise run test    # pure-Lua unit tests (needs system lua5.1 or LuaJIT)
 mise run check   # rex config check on a scratch init that loads this checkout
+mise run test-install  # install.sh into a throwaway dir (needs only git)
 mise run smoke   # Rex smoke tests in a throwaway session "rex-markdown-test"
 ```
 

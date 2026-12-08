@@ -7,6 +7,7 @@ lua5.1 tests/core_test.lua
 luajit tests/core_test.lua
 bash -n tests/check.sh
 bash -n tests/rex/smoke.sh
+bash tests/install.sh   # install.sh into a throwaway dir; needs only git
 ```
 
 Run the Rex integration suite with Python 3.9+, a fixture-compatible Rex on PATH, ripgrep and jq. The suite passes with Rex 0.1.0-preview.25 (API 24) and 1.0.2-preview.1 (API 37). Preview.22 lacks the fixture's `--no-fs` server flag. Check `rex version` before running it. Put the pinned `glow` 3.0.0 and `watchexec` 2.8.0 binaries from [mise.toml](mise.toml) directly on PATH so the fixture can find them under its temporary home.
