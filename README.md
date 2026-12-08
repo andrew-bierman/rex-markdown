@@ -87,7 +87,7 @@ If a renderer is missing or broken, the output says so and the next one in the c
 
 Each action opens a horizontal split to the right of the invoking pane at a 50% ratio and leaves focus where it was. Each call adds a split; rex-markdown does not replace or close an earlier one. The result of `rex do` names the renderer, whether reload is on, and every skipped renderer with its reason.
 
-Bind them if you like ([Keyboard Shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts.md)):
+Bind them if you like ([Keyboard Shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts)):
 
 ```lua
 rex.bind("alt+m", "md_pick")
@@ -145,7 +145,7 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 - **The picker does not list gitignored or hidden files** because it uses `rg --files`. Open those with `path=`.
 - **Only regular files open.** Directories, pipes and sockets are refused. Any extension is accepted by `path=`. Files over 5 MB open with a warning; huge-file behaviour (render time, re-render cost) is UNTESTED.
 - **The pane width is not known to the server.** In a session with no window attached, a terminal reports 80x24, so set `width` explicitly if a renderer wraps badly.
-- **Mise shims can still fail in the pane.** On the author's machine the `glow` shim was chosen and then failed inside the pane (`mise ERROR ... is not a valid shim`), with `watchexec` also unavailable. Activate the tool (`mise use -g glow@3`) or add its install directory to `path_search`.
+- **Mise shims can still fail in the pane.** A mise shim can be chosen and then fail inside the pane (`mise ERROR ... is not a valid shim`) when no version is active. Activate the tool (`mise use -g glow@3`) or add its install directory to `path_search`.
 - **Graphics renderers are unproven here.** Rex's terminal answers kitty graphics queries, but whether your client paints the pixels is not something this project could check. `renderer=glow` is the escape hatch.
 - **No auto-install** of missing renderers and no layout settings; the split is fixed.
 - **Rex is a preview** (`0.1.0-preview.22`). API names may change; every `rex.*` call in `lua/rex-markdown/init.lua` has a comment naming the docs section it relies on.
@@ -170,7 +170,7 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 | `rdxt` as a renderer, including its reload | UNTESTED | Not installed here |
 | `mddog` through rex-markdown: appearance and reload | UNTESTED | It stays running in a pane, but its output is image tiles; reload is read from its source only |
 | `mdfried` through rex-markdown | UNTESTED | The adapter and `--watch` flag follow its `--help`; running it directly in a pane worked, through rex-markdown it was not run |
-| `mdcat` and `bat` through rex-markdown | UNTESTED | Adapters follow `--help`; `mdcat` and `watchexec` mise shims on this machine have no active version, so rex-markdown skipped them |
+| `mdcat` and `bat` through rex-markdown | UNTESTED | Adapters follow `--help`; not run end-to-end when their mise shims have no active version |
 | Kitty graphics painted by the Rex Linux client or the Mac app over tailscale | UNTESTED | The server's terminal accepts the protocol; no screenshot of a client was possible |
 | Width in a visible pane, and `theme` values | UNTESTED | Flags follow `--help`; panes in the test session had no window attached |
 | The keybinding examples | UNTESTED | |
@@ -184,7 +184,7 @@ mise run check   # rex config check on a scratch init that loads this checkout
 mise run smoke   # Rex smoke tests in a throwaway session "rex-markdown-test"
 ```
 
-The isolated smoke command is `bash tests/rex/smoke.sh` with Rex, Python 3.9+, ripgrep and jq on PATH. For SSD-backed scratch, create a short writable directory and set `TMPDIR` to it before running the smoke command. See [contributor checks](AGENTS.md) for the socket path budget. It uses a private Unix socket and temporary home. It verifies fixture session cleanup and checks that the socket refuses connections after shutdown. Watcher and real-renderer checks report skips if their tools are unavailable. CI runs the portable Lua suite. Planning notes from the first build are in [docs/history/](docs/history/). Rex docs this uses: [Custom Actions](https://www.superlogical.com/rex/docs/customize/actions.md), [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui.md), [Lua API](https://www.superlogical.com/rex/docs/reference/lua.md), [Configuration File](https://www.superlogical.com/rex/docs/customize/config.md).
+The isolated smoke command is `bash tests/rex/smoke.sh` with Rex, Python 3.9+, ripgrep and jq on PATH. For SSD-backed scratch, create a short writable directory and set `TMPDIR` to it before running the smoke command. See [contributor checks](AGENTS.md) for the socket path budget. It uses a private Unix socket and temporary home. It verifies fixture session cleanup and checks that the socket refuses connections after shutdown. Watcher and real-renderer checks report skips if their tools are unavailable. CI runs the portable Lua suite. Planning notes from the first build are in [docs/history/](docs/history/). Rex docs this uses: [Custom Actions](https://www.superlogical.com/rex/docs/customize/actions), [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui), [Lua API](https://www.superlogical.com/rex/docs/reference/lua), [Configuration File](https://www.superlogical.com/rex/docs/customize/config).
 
 ## Related projects
 
