@@ -18,3 +18,7 @@ run = "bash tests/check.sh"
 [tasks.smoke]
 description = "Isolated Rex smoke tests (needs rex, Python 3.9+, rg, jq, optional watchexec and glow)"
 run = "bash tests/rex/smoke.sh"
+
+[tasks.test-install]
+description = "install.sh into a throwaway config dir under ~/.cache (needs only git)"
+run = "bash tests/install.sh"
