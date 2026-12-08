@@ -19,4 +19,32 @@ done
 [ "$(cksum < "$CFG/init.lua")" = "$before" ] || fail "init.lua was modified"
 case "$out" in *'require("rex-markdown").setup{}'*"rex config reload"*) ;; *) fail "snippet or next step not printed" ;; esac
 bash "$ROOT/install.sh" --help | grep -q 'REX_CONFIG_DIR' || fail "--help missing"
+
+# (a) REF unset: a newer upstream tag between runs moves HEAD.
+UP="$CFG/upstream"; CFG2="$CFG/cfg2"; mkdir -p "$CFG2"
+git clone -q "$ROOT" "$UP"
+git -C "$UP" -c user.name=t -c user.email=t@example.com tag -f v0.1.0 HEAD
+REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null
+P2="$CFG2/plugins/rex-markdown"
+[ "$(git -C "$P2" describe --tags --exact-match HEAD)" = "v0.1.0" ] || fail "expected v0.1.0 first"
+git -C "$UP" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "demo release"
+git -C "$UP" tag v9.9.9
+REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null
+[ "$(git -C "$P2" describe --tags --exact-match HEAD)" = "v9.9.9" ] || fail "HEAD did not move to the newer tag"
+
+# (b) piped into bash, as curl | bash does.
+CFG3="$CFG/cfg3"
+REPO_URL="$UP" REX_CONFIG_DIR="$CFG3" bash < "$ROOT/install.sh" >/dev/null || fail "piped run failed"
+[ -f "$CFG3/plugins/rex-markdown/lua/rex-markdown/init.lua" ] || fail "piped run did not install"
+bash -s -- --help < "$ROOT/install.sh" | grep -q REX_CONFIG_DIR || fail "piped --help failed"
+
+# (c) dirty checkout: clear error, non-zero exit, local change kept.
+echo upstream >> "$UP/README.md"
+git -C "$UP" -c user.name=t -c user.email=t@example.com commit -qam "demo change"
+git -C "$UP" tag v10.0.0
+f="$P2/README.md"; echo "local edit" >> "$f"
+rc=0; err=$(REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" 2>&1 >/dev/null) || rc=$?
+[ "$rc" -ne 0 ] || fail "dirty checkout should exit non-zero"
+case "$err" in *"$P2"*"local changes"*) ;; *) fail "dirty checkout error unclear: $err" ;; esac
+grep -q '^local edit$' "$f" || fail "local change was lost"
 echo "INSTALL_SH_OK"
