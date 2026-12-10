@@ -66,6 +66,16 @@ M.adapters = {
 -- The watcher used for renderers without reload of their own.
 M.watcher = { binary = "watchexec", probe_args = { "--version" } }
 
+-- Clipboard readers tried in order under minimal PATH (macOS pbpaste, then Wayland/X11 on Linux).
+M.clipboard_tools = {
+  { binary = "pbpaste", args = {} },
+  { binary = "wl-paste", args = { "--no-newline" } },
+  { binary = "xclip", args = { "-o", "-selection", "clipboard" } },
+  { binary = "xsel", args = { "-ob" } },
+}
+
+M.PASTE_MAX_FILES = 20
+
 -- Every adapter name, for validation and error messages.
 M.all_renderers = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }
 
@@ -219,13 +229,13 @@ local function watch_wrapper(watchexec, file)
 end
 
 -- Build the result for one adapter that is installed and usable.
-local function build(name, adapter, path, cfg, probe, file)
+local function build(name, adapter, path, cfg, probe, file, auto_reload)
   local flags = copy_list(adapter.flags or {})
   local reload, via, note = false, nil, nil
   local wrapper = nil
 
   if adapter.reload == "builtin" then
-    if cfg.auto_reload then
+    if auto_reload then
       append(flags, adapter.reload_flags)
       reload, via = true, "built in"
     elseif adapter.always_live then
@@ -233,7 +243,7 @@ local function build(name, adapter, path, cfg, probe, file)
     end
   else
     local watchexec, why
-    if cfg.auto_reload then
+    if auto_reload then
       watchexec, why = probe(M.watcher)
     end
     if watchexec then
@@ -241,7 +251,7 @@ local function build(name, adapter, path, cfg, probe, file)
       reload, via = true, "watchexec"
     else
       append(flags, adapter.idle_flags)
-      if cfg.auto_reload then
+      if auto_reload then
         note = "reload is off: " .. name .. " cannot reload by itself and watchexec is unavailable ("
           .. tostring(why or "not found") .. ")"
       end
@@ -266,7 +276,8 @@ end
 -- Choose a renderer.
 --   cfg    result of M.configure
 --   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
---   opts   file (absolute path), has_font_family (bool), only (renderer name to force)
+--   opts   file (absolute path), has_font_family (bool), only (renderer name to force),
+--          auto_reload (optional bool override)
 -- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
 -- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
 function M.resolve(cfg, probe, opts)
@@ -277,6 +288,9 @@ function M.resolve(cfg, probe, opts)
     end
     chain = { opts.only }
   end
+
+  local auto_reload = cfg.auto_reload
+  if opts.auto_reload ~= nil then auto_reload = opts.auto_reload end
 
   local skipped = {}
   for _, name in ipairs(chain) do
@@ -289,7 +303,7 @@ function M.resolve(cfg, probe, opts)
       path, reason = probe(adapter)
     end
     if path then
-      local result = build(name, adapter, path, cfg, probe, opts.file)
+      local result = build(name, adapter, path, cfg, probe, opts.file, auto_reload)
       result.skipped = skipped
       return result
     end
@@ -326,6 +340,69 @@ end
 -- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
 function M.is_remote(ctx)
   return type(ctx) == "table" and ctx.server ~= nil
+end
+
+function M.is_blank(text)
+  return type(text) ~= "string" or text:match("^%s*$") ~= nil
+end
+
+function M.paste_dir(home_dir)
+  local h = home_dir ~= nil and home_dir or (os.getenv("HOME") or "")
+  return h .. "/.cache/rex-markdown/pastes"
+end
+
+function M.paste_filename(timestamp, suffix)
+  local ts = os.date("!%Y%m%d-%H%M%S", timestamp or os.time())
+  if suffix ~= nil then
+    return string.format("paste-%s-%02d.md", ts, suffix)
+  end
+  return "paste-" .. ts .. ".md"
+end
+
+-- Return the oldest paste-*.md filenames to delete so at most `max_files` remain.
+function M.files_to_prune(names, max_files)
+  local limit = max_files or M.PASTE_MAX_FILES
+  local matched = {}
+  for _, name in ipairs(names or {}) do
+    if type(name) == "string" and name:match("^paste%-.*%.md$") then
+      matched[#matched + 1] = name
+    end
+  end
+  if #matched <= limit then return {} end
+  table.sort(matched)
+  local drop = {}
+  for i = 1, #matched - limit do
+    drop[i] = matched[i]
+  end
+  return drop
+end
+
+-- Try each clipboard reader in order.
+--   find_bin(binary) -> absolute path or nil
+--   exec_fn(argv)    -> { ok = bool, stdout = string, stderr = string, code = number } or nil
+-- Returns (text, tool_binary) on success, or (nil, reason) if no tool worked.
+function M.read_clipboard(find_bin, exec_fn)
+  local reasons = {}
+  for _, tool in ipairs(M.clipboard_tools) do
+    local bin = find_bin(tool.binary)
+    if bin then
+      local argv = { bin }
+      append(argv, tool.args)
+      local r, err = exec_fn(argv)
+      if r ~= nil and r.ok then
+        return r.stdout or "", tool.binary
+      end
+      local detail = err
+      if r ~= nil then
+        detail = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or ("exit " .. tostring(r.code))
+      end
+      reasons[#reasons + 1] = tool.binary .. " (" .. tostring(detail or "failed") .. ")"
+    end
+  end
+  if #reasons == 0 then
+    return nil, "no clipboard tool found (tried pbpaste, wl-paste, xclip, xsel)"
+  end
+  return nil, table.concat(reasons, "; ")
 end
 
 -- Rex layer -------------------------------------------------------------------------------------
@@ -558,12 +635,69 @@ local function pick_file(ctx)
   return rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
 end
 
-local function open_file(ctx, file, only)
+local function find_executable(binary, cfg)
+  for _, dir in ipairs(M.search_dirs(cfg)) do
+    local candidate = dir .. "/" .. binary
+    local r0 = rex.exec({ "test", "-f", candidate, "-a", "-x", candidate }, { timeout = 5 })
+    if r0 ~= nil and r0.ok then
+      return candidate
+    end
+  end
+  return nil
+end
+
+local function read_system_clipboard(cfg)
+  return M.read_clipboard(
+    function(binary) return find_executable(binary, cfg) end,
+    function(argv) return rex.exec(argv, { timeout = 3 }) end
+  )
+end
+
+local function prune_pastes(dir)
+  local r = rex.exec({ "ls", "-1", dir }, { timeout = 5 })
+  if r == nil or not r.ok then return end
+  local names = {}
+  for line in (r.stdout or ""):gmatch("[^\r\n]+") do
+    names[#names + 1] = line
+  end
+  for _, old in ipairs(M.files_to_prune(names, M.PASTE_MAX_FILES)) do
+    os.remove(dir .. "/" .. old)
+  end
+end
+
+local function write_paste(text)
+  local dir = M.paste_dir(home())
+  local r = rex.exec({ "mkdir", "-p", dir }, { timeout = 5 })
+  if r == nil or not r.ok then
+    error("rex-markdown: could not create paste directory " .. dir, 0)
+  end
+  local now = os.time()
+  local file = dir .. "/" .. M.paste_filename(now)
+  local suffix = 1
+  while test_path("-e", file) do
+    file = dir .. "/" .. M.paste_filename(now, suffix)
+    suffix = suffix + 1
+  end
+  local f, err = io.open(file, "w")
+  if not f then
+    error("rex-markdown: could not write paste file " .. file .. ": " .. tostring(err), 0)
+  end
+  f:write(text)
+  if text:sub(-1) ~= "\n" then f:write("\n") end
+  f:close()
+  prune_pastes(dir)
+  return file
+end
+
+local function open_file(ctx, file, only, opts)
   -- Any extension is allowed (a plan may be .txt or .markdown); only regular files are.
   local bad = check_file(file)
   if bad then error("rex-markdown: cannot read " .. file .. ": " .. bad, 0) end
   local result = M.resolve(config, make_probe(config), {
-    file = file, has_font_family = mdfried_has_font_family(), only = only,
+    file = file,
+    has_font_family = mdfried_has_font_family(),
+    only = only,
+    auto_reload = opts and opts.auto_reload,
   })
   if not result.ok then error(M.format_failure(result, file), 0) end
 
@@ -638,6 +772,75 @@ local function register()
       local file = read_last()
       if not file then error("rex-markdown: no previous file. Run md_open or md_pick first.", 0) end
       return open_file(ctx, file, args.renderer)
+    end,
+  }
+
+  rex.action{
+    name = "md_paste", title = "Markdown: Render Clipboard / Pasted Markdown", category = "Markdown",
+    description = "Render Markdown from text=, the system clipboard, or an input prompt in a split.",
+    keywords = "markdown md paste clipboard render preview snippet",
+    args = { text = "string?", renderer = "string?", prompt = "boolean?" },
+    run = function(ctx, args)
+      refuse_remote(ctx)
+      local text, source
+      if args.text ~= nil then
+        text, source = args.text, "arg"
+      elseif args.prompt == true then
+        -- Custom UI, rex.ui.input: only inside an action's `run` (never wrapped in pcall).
+        local val, why = rex.ui.input{
+          title = "Render Markdown",
+          placeholder = "Paste or type Markdown…",
+          confirm = "Render",
+        }
+        if val == nil then
+          local msg = (why == "cancelled" or why == nil)
+            and "rex-markdown: paste cancelled"
+            or ("rex-markdown: paste prompt unavailable (" .. tostring(why) .. ")")
+          rex.log("info", msg)
+          return { cancelled = true, notice = msg }
+        end
+        text, source = val, "prompt"
+      else
+        local clip, clip_info = read_system_clipboard(config)
+        if clip ~= nil and not M.is_blank(clip) then
+          text, source = clip, "clipboard:" .. tostring(clip_info)
+        else
+          -- Clipboard empty or unreadable; fall back cleanly to rex.ui.input.
+          local val, why = rex.ui.input{
+            title = "Render Markdown (clipboard empty)",
+            placeholder = "Paste or type Markdown…",
+            confirm = "Render",
+          }
+          if val == nil then
+            if why == "cancelled" then
+              local msg = "rex-markdown: clipboard is empty and prompt was cancelled"
+              rex.log("info", msg)
+              return { cancelled = true, notice = msg }
+            end
+            local msg = "rex-markdown: clipboard is empty"
+            if clip == nil and clip_info then
+              msg = "rex-markdown: could not read clipboard (" .. tostring(clip_info) .. ")"
+            end
+            if why ~= nil then
+              msg = msg .. " and input prompt was unavailable (" .. tostring(why) .. ")"
+            end
+            rex.log("info", msg)
+            return { empty = true, notice = msg }
+          end
+          text, source = val, "prompt"
+        end
+      end
+
+      if M.is_blank(text) then
+        local msg = "rex-markdown: nothing to render (Markdown text is empty)"
+        rex.log("info", msg)
+        return { empty = true, notice = msg }
+      end
+
+      local file = write_paste(text)
+      local out = open_file(ctx, file, args.renderer, { auto_reload = false })
+      out.source = source
+      return out
     end,
   }
 end

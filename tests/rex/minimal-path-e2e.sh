@@ -52,8 +52,8 @@ require("rex-markdown").setup{ auto_reload = false }
 EOF
 
 out=$(rex config check "$INIT" 2>&1)
-if echo "$out" | grep -q "actions: 3"; then
-  ok "rex config check registers 3 actions"
+if echo "$out" | grep -q "actions: 4"; then
+  ok "rex config check registers 4 actions"
 else
   bad "rex config check" "$out"
 fi
@@ -88,6 +88,105 @@ if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_reopen 2>"$SCRATCH
   ok "md_reopen reopened README.md under PATH=/usr/bin:/bin"
 else
   bad "md_reopen under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 4. md_paste with explicit text=
+PASTE_DIR="$HOME/.cache/rex-markdown/pastes"
+before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=# Pasted Heading" 2>"$SCRATCH/err.log") &&
+   paste_path=$(echo "$out" | jq -er '.path') &&
+   paste_block=$(echo "$out" | jq -er '.block_id') &&
+   [[ "$paste_path" == "$PASTE_DIR"/paste-*.md ]] &&
+   [[ -f "$paste_path" ]] &&
+   grep -qF "# Pasted Heading" "$paste_path" &&
+   [[ "$(echo "$out" | jq -r '.reload')" == "false" ]] &&
+   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
+  ok "md_paste text= wrote to ~/.cache/rex-markdown/pastes and opened split (block=$paste_block)"
+else
+  bad "md_paste text= under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 5. md_reopen after md_paste reopens the pasted file
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_reopen 2>"$SCRATCH/err.log") &&
+   echo "$out" | jq -e --arg p "${paste_path:-}" '.block_id and .path == $p' >/dev/null 2>&1; then
+  ok "md_reopen reopened the last md_paste file"
+else
+  bad "md_reopen after md_paste" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 6. md_paste clipboard read (deterministic stub pbpaste in path_search)
+CLIP_STUBS="$SCRATCH/clip-stubs"
+mkdir -p "$CLIP_STUBS"
+cat > "$CLIP_STUBS/pbpaste" <<'SH'
+#!/bin/sh
+printf '# From Stub Clipboard\n\nclipboard body\n'
+SH
+chmod +x "$CLIP_STUBS/pbpaste"
+
+INIT_CLIP="$SCRATCH/init-clip.lua"
+cat > "$INIT_CLIP" <<EOF
+package.path = "$REPO/lua/?.lua;$REPO/lua/?/init.lua;" .. package.path
+require("rex-markdown").setup{ path_search = { "$CLIP_STUBS" } }
+EOF
+
+before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_CLIP" --action md_paste 2>"$SCRATCH/err.log") &&
+   clip_path=$(echo "$out" | jq -er '.path') &&
+   [[ "$clip_path" == "$PASTE_DIR"/paste-*.md ]] &&
+   grep -qF "# From Stub Clipboard" "$clip_path" &&
+   [[ "$(echo "$out" | jq -r '.source')" == "clipboard:pbpaste" ]] &&
+   [[ "$(echo "$out" | jq -r '.reload')" == "false" ]] &&
+   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
+  ok "md_paste read clipboard via pbpaste and opened split without watchexec"
+else
+  bad "md_paste clipboard read" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 7. md_paste empty clipboard: cancelled prompt opens nothing; fallback prompt renders text
+EMPTY_STUBS="$SCRATCH/empty-clip-stubs"
+mkdir -p "$EMPTY_STUBS"
+cat > "$EMPTY_STUBS/pbpaste" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$EMPTY_STUBS/pbpaste"
+
+INIT_EMPTY_CANCEL="$SCRATCH/init-empty-cancel.lua"
+cat > "$INIT_EMPTY_CANCEL" <<EOF
+package.path = "$REPO/lua/?.lua;$REPO/lua/?/init.lua;" .. package.path
+rex.ui.input = function(spec)
+  return nil, "cancelled"
+end
+require("rex-markdown").setup{ path_search = { "$EMPTY_STUBS" } }
+EOF
+
+before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_EMPTY_CANCEL" --action md_paste 2>"$SCRATCH/err.log") &&
+   echo "$out" | jq -e '.cancelled == true and (.notice | contains("clipboard is empty"))' >/dev/null 2>&1 &&
+   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq "$before_blocks" ]]; then
+  ok "md_paste empty clipboard + cancelled prompt opens no split and returns clear notice"
+else
+  bad "md_paste empty clipboard cancel" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+INIT_EMPTY_FALLBACK="$SCRATCH/init-empty-fallback.lua"
+cat > "$INIT_EMPTY_FALLBACK" <<EOF
+package.path = "$REPO/lua/?.lua;$REPO/lua/?/init.lua;" .. package.path
+rex.ui.input = function(spec)
+  return "# Fallback Prompt Markdown"
+end
+require("rex-markdown").setup{ path_search = { "$EMPTY_STUBS" } }
+EOF
+
+before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_EMPTY_FALLBACK" --action md_paste 2>"$SCRATCH/err.log") &&
+   fb_path=$(echo "$out" | jq -er '.path') &&
+   grep -qF "# Fallback Prompt Markdown" "$fb_path" &&
+   [[ "$(echo "$out" | jq -r '.source')" == "prompt" ]] &&
+   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
+  ok "md_paste empty clipboard falls back cleanly to rex.ui.input and opens split"
+else
+  bad "md_paste empty clipboard fallback" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi
 
 rex session kill "$SESSION" >/dev/null 2>&1 && SESSION=""

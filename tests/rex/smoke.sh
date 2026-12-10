@@ -79,8 +79,8 @@ WXPATH="\"$STUBS\""
 # 1. The module loads in a config without calling any Rex API at load time.
 make_init cfg "require('rex-markdown').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
 out=$(rex config check "$SCRATCH/cfg.lua" 2>&1); code=$?
-if [ $code -eq 0 ] && echo "$out" | grep -q "actions: 3" && ! echo "$out" | grep -qi "warn"; then
-  ok "rex config check passes and the module registers 3 actions"
+if [ $code -eq 0 ] && echo "$out" | grep -q "actions: 4" && ! echo "$out" | grep -qi "warn"; then
+  ok "rex config check passes and the module registers 4 actions"
 else
   bad "rex config check" "$out"
 fi

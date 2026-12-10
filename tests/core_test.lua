@@ -341,5 +341,83 @@ test("search_dirs includes Homebrew and user-local bins under minimal launchd PA
   assert(has["/usr/bin"] and has["/bin"], "missing system bins")
 end)
 
+-- Paste helpers ---------------------------------------------------------------
+
+test("resolve with opts.auto_reload = false skips watchexec even when cfg.auto_reload is true", function()
+  local cfg = M.configure({ renderers = { "glow" }, auto_reload = true })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, auto_reload = false })
+  assert(r.ok)
+  eq(r.argv, { "/bin/glow", "-p", FILE })
+  eq(r.reload, false)
+  eq(r.reload_note, nil)
+end)
+
+test("is_blank distinguishes empty/whitespace from markdown content", function()
+  eq(M.is_blank(nil), true)
+  eq(M.is_blank(""), true)
+  eq(M.is_blank("   \n\t\r  "), true)
+  eq(M.is_blank("# Title"), false)
+end)
+
+test("paste_dir lives under ~/.cache/rex-markdown/pastes and paste_filename formats timestamps", function()
+  eq(M.paste_dir("/Users/test"), "/Users/test/.cache/rex-markdown/pastes")
+  local name = M.paste_filename(0)
+  eq(name, "paste-19700101-000000.md")
+  eq(M.paste_filename(0, 2), "paste-19700101-000000-02.md")
+end)
+
+test("files_to_prune keeps at most max_files newest pastes and ignores unrelated files", function()
+  local names = { "README.md", "notes.txt" }
+  for i = 1, 23 do
+    names[#names + 1] = string.format("paste-20261210-0400%02d.md", i)
+  end
+  local drop = M.files_to_prune(names, 20)
+  eq(drop, {
+    "paste-20261210-040001.md",
+    "paste-20261210-040002.md",
+    "paste-20261210-040003.md",
+  })
+  eq(M.files_to_prune({ "paste-20261210-040001.md", "paste-20261210-040002.md" }, 20), {})
+end)
+
+test("read_clipboard uses pbpaste on macOS and passes exact argv", function()
+  local got_argv
+  local text, tool = M.read_clipboard(
+    function(bin) return bin == "pbpaste" and "/usr/bin/pbpaste" or nil end,
+    function(argv)
+      got_argv = argv
+      return { ok = true, stdout = "# From clipboard\n", stderr = "", code = 0 }
+    end
+  )
+  eq(got_argv, { "/usr/bin/pbpaste" })
+  eq(text, "# From clipboard\n")
+  eq(tool, "pbpaste")
+end)
+
+test("read_clipboard falls through failing wl-paste to xclip on Linux", function()
+  local calls = {}
+  local bins = { ["wl-paste"] = "/usr/bin/wl-paste", xclip = "/usr/bin/xclip", xsel = "/usr/bin/xsel" }
+  local text, tool = M.read_clipboard(
+    function(bin) return bins[bin] end,
+    function(argv)
+      calls[#calls + 1] = argv
+      if argv[1] == "/usr/bin/wl-paste" then
+        return { ok = false, stdout = "", stderr = "WAYLAND_DISPLAY not set", code = 1 }
+      end
+      return { ok = true, stdout = "# From X11", stderr = "", code = 0 }
+    end
+  )
+  eq(calls[1], { "/usr/bin/wl-paste", "--no-newline" })
+  eq(calls[2], { "/usr/bin/xclip", "-o", "-selection", "clipboard" })
+  eq(text, "# From X11")
+  eq(tool, "xclip")
+end)
+
+test("read_clipboard reports a clear reason when no clipboard tool is available", function()
+  local text, reason = M.read_clipboard(function() return nil end, function() error("should not run") end)
+  eq(text, nil)
+  assert(reason:find("pbpaste", 1, true) and reason:find("wl-paste", 1, true), tostring(reason))
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)
