@@ -127,9 +127,65 @@ test("glow with reload runs under watchexec and without the pager flag", functio
   eq(r.reload, true)
 end)
 
+test("watchexec watches the resolved target and the renderer reads the opened path", function()
+  local file = "/work/links/my notes.md"
+  local cfg = M.configure({ renderers = { "glow" } })
+  local r = M.resolve(cfg, probe_from(ALL), {
+    file = file,
+    resolve_watch_path = function(opened)
+      eq(opened, file)
+      return "/work/my docs/source file.md"
+    end,
+  })
+  eq(r.argv, { "/bin/watchexec", "-W", "/work/my docs", "-f", "source file.md", "--shell=none",
+    "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
+end)
+
+test("failed target resolution watches the opened path", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  local called = false
+  local r = M.resolve(cfg, probe_from(ALL), {
+    file = FILE,
+    resolve_watch_path = function()
+      called = true
+      return nil
+    end,
+  })
+  assert(called)
+  eq(r.argv, M.resolve(cfg, probe_from(ALL), { file = FILE }).argv)
+end)
+
+test("target basenames starting with - or @ use an attached watchexec filter value", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  for _, name in ipairs({ "-source.md", "@source.md" }) do
+    local r = M.resolve(cfg, probe_from(ALL), {
+      file = FILE,
+      resolve_watch_path = function() return "/work/target/" .. name end,
+    })
+    eq(r.argv, { "/bin/watchexec", "-W", "/work/target", "--filter=" .. name, "--shell=none",
+      "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
+  end
+end)
+
+test("watchexec watches resolved target names with filter syntax directly", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  for _, target in ipairs({ "/work/target/notes[1].md", "/work/target/notes\\1.md", "/work/target/notes.md " }) do
+    local r = M.resolve(cfg, probe_from(ALL), {
+      file = FILE,
+      resolve_watch_path = function() return target end,
+    })
+    eq(r.argv, { "/bin/watchexec", "-w", target, "--shell=none", "--ignore-nothing", "-c", "-r", "--",
+      "/bin/glow", FILE })
+  end
+end)
+
 test("mdfried reloads by itself with --watch and gets no watchexec wrapper", function()
   local cfg = M.configure({ renderers = { "mdfried" } })
-  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, has_font_family = true })
+  local r = M.resolve(cfg, probe_from(ALL), {
+    file = FILE,
+    has_font_family = true,
+    resolve_watch_path = function() error("built-in reload does not need target resolution") end,
+  })
   eq(r.argv, { "/bin/mdfried", "--watch", FILE })
   eq(r.reload, true)
 end)
@@ -143,7 +199,10 @@ end)
 
 test("renderer without reload and no watchexec opens without a wrapper and says reload is off", function()
   local cfg = M.configure({ renderers = { "glow" } })
-  local r = M.resolve(cfg, probe_from(without(ALL, "watchexec")), { file = FILE })
+  local r = M.resolve(cfg, probe_from(without(ALL, "watchexec")), {
+    file = FILE,
+    resolve_watch_path = function() error("without watchexec there is no watch path to resolve") end,
+  })
   assert(r.ok)
   eq(r.argv, { "/bin/glow", "-p", FILE })
   eq(r.reload, false)
@@ -346,7 +405,11 @@ end)
 
 test("resolve with opts.auto_reload = false skips watchexec even when cfg.auto_reload is true", function()
   local cfg = M.configure({ renderers = { "glow" }, auto_reload = true })
-  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), {
+    file = FILE,
+    auto_reload = false,
+    resolve_watch_path = function() error("disabled reload does not need target resolution") end,
+  })
   assert(r.ok)
   eq(r.argv, { "/bin/glow", "-p", FILE })
   eq(r.reload, false)

@@ -147,7 +147,9 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 
 ### Reload
 
-The watcher runs inside the pane command, never in Lua, because Rex actions stop after 30 seconds. Renderers with their own reload (`rdxt`, `mddog`, `mdfried`) use it. Everything else is wrapped as `watchexec -W DIR -f NAME --ignore-nothing -c -r -- RENDERER ARGS FILE`. Install it with `mise use -g watchexec`.
+The watcher runs inside the pane command, never in Lua, because Rex actions stop after 30 seconds. Renderers with their own reload (`rdxt`, `mddog`, `mdfried`) use it. Other renderers use `watchexec`, which normally watches the file's directory and filters by filename so saves by rename trigger a refresh. Install it with `mise use -g watchexec`.
+
+When you open a symlink, `watchexec` watches its resolved target so edits to the target refresh the same pane. The renderer, open result, and `md_reopen` use the link pathname you opened. If the host cannot resolve the target, the watcher uses the opened pathname.
 
 If `watchexec` is missing, the file still opens without reload and the notice says "reload is off" and why. Set `auto_reload = false` to skip the watcher on purpose.
 
@@ -176,7 +178,7 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 | Module loads with `rex config check`, registers four actions, no warnings | Verified | smoke test |
 | `md_open path=...` opens exactly one split, which runs the chosen renderer | Verified | smoke test, with a stub renderer and real `glow` |
 | The invoking pane keeps focus; the split is horizontal at ratio 0.5 | Verified | smoke test, `rex session inspect` |
-| Reload through `watchexec` after an append, and after replace-by-rename | Verified | smoke test, stub renderer and real `glow` |
+| Reload through `watchexec` after an append, a symlink target edit, or replace-by-rename | Verified | smoke test with the stub renderer, plus an append with real `glow` |
 | A missing renderer, and a binary that is present but broken, are skipped and reported; the next renderer runs | Verified | smoke test |
 | `renderer=NAME` forces one renderer; an unknown name, a missing file and an exhausted chain are errors that open nothing | Verified | smoke test |
 | `md_reopen` reports "no previous file", then reopens the last file | Verified | smoke test |
