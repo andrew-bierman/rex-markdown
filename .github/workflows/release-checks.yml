@@ -25,5 +25,5 @@ jobs:
       - name: Lua renderer tests and smoke syntax
         run: |
           "$RUNNER_TEMP/lua-5.1.5/src/lua" tests/core_test.lua
-          for fixture in tests/check.sh tests/rex/smoke.sh tests/install.sh install.sh; do bash -n "$fixture"; done
+          for fixture in tests/check.sh tests/rex/smoke.sh tests/rex/minimal-path-e2e.sh tests/install.sh install.sh; do bash -n "$fixture"; done
           bash tests/install.sh
