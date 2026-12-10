@@ -369,7 +369,20 @@ function M.files_to_prune(names, max_files)
     end
   end
   if #matched <= limit then return {} end
-  table.sort(matched)
+  local function sort_key(name)
+    local stem, suf = name:match("^(paste%-%d+%-%d+)%-(%d+)%.md$")
+    if stem then return stem, tonumber(suf) end
+    local base = name:match("^(paste%-%d+%-%d+)%.md$")
+    if base then return base, 0 end
+    return name, 0
+  end
+  table.sort(matched, function(a, b)
+    local sa, na = sort_key(a)
+    local sb, nb = sort_key(b)
+    if sa ~= sb then return sa < sb end
+    if na ~= nb then return na < nb end
+    return a < b
+  end)
   local drop = {}
   for i = 1, #matched - limit do
     drop[i] = matched[i]

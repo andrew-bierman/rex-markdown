@@ -61,17 +61,98 @@ fi
 SESSION=$(rex session new "rex-md-minpath" -c "$SCRATCH/docs" --shell=none --keep-open --json -- /bin/sleep 120 | jq -er '.session_id')
 BLOCK=$(rex block ls -s "$SESSION" -q --short=false | head -n 1)
 
-# 1. md_open
+wait_for_pane() {
+  local blk=$1 pattern=$2 secs=${3:-5}
+  local i
+  for i in $(seq 1 "$secs"); do
+    if rex block capture -s "$SESSION" -b "$blk" --unwrap --trim 2>/dev/null | grep -qF -- "$pattern"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# 1. md_open (default renderer + verify pane renders output and glow -p uses styled VT, not notty)
 if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" 2>"$SCRATCH/err.log") &&
    echo "$out" | jq -e '.block_id and .path' >/dev/null 2>&1; then
   renderer=$(echo "$out" | jq -er '.renderer')
+  open_blk=$(echo "$out" | jq -er '.block_id')
   if [[ -x /opt/homebrew/bin/glow && "$renderer" != "glow" ]]; then
     bad "md_open under minimal PATH should find /opt/homebrew/bin/glow, got $renderer" "$out"
+  elif ! wait_for_pane "$open_blk" "hello minimal path" 5; then
+    bad "md_open split pane did not render expected text" "$(rex block capture -s "$SESSION" -b "$open_blk" --trim 2>&1)"
   else
-    ok "md_open succeeded under PATH=/usr/bin:/bin (renderer=$renderer)"
+    ok "md_open succeeded and rendered under PATH=/usr/bin:/bin (renderer=$renderer)"
   fi
 else
   bad "md_open under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 1b. md_open with explicit renderer=glow (if installed), renderer=bat (or stub), renderer=cat
+if [[ -x /opt/homebrew/bin/glow || -x /usr/local/bin/glow ]]; then
+  if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" "renderer=glow" 2>"$SCRATCH/err.log") &&
+     gblk=$(echo "$out" | jq -er '.block_id') &&
+     wait_for_pane "$gblk" "Minimal PATH E2E" 5 &&
+     rex block capture -s "$SESSION" -b "$gblk" --format=vt --trim 2>/dev/null | grep -q $'\033\['; then
+    ok "md_open renderer=glow rendered styled ANSI VT output in split pane"
+  else
+    bad "md_open renderer=glow VT check" "$out $(rex block capture -s "$SESSION" -b "${gblk:-}" --trim 2>&1)"
+  fi
+fi
+
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" "renderer=cat" 2>"$SCRATCH/err.log") &&
+   cblk=$(echo "$out" | jq -er '.block_id') &&
+   [[ "$(echo "$out" | jq -r '.renderer')" == "cat" ]] &&
+   wait_for_pane "$cblk" "# Minimal PATH E2E" 5; then
+  ok "md_open renderer=cat rendered raw markdown in split pane"
+else
+  bad "md_open renderer=cat" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+BAT_STUBS="$SCRATCH/bat-stubs"
+mkdir -p "$BAT_STUBS"
+cat > "$BAT_STUBS/bat" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "bat 0.24.0-stub"; exit 0; fi
+echo "BAT-STUB-RENDER:"
+exec /bin/cat "${@: -1}"
+SH
+chmod +x "$BAT_STUBS/bat"
+INIT_BAT="$SCRATCH/init-bat.lua"
+cat > "$INIT_BAT" <<EOF
+package.path = "$REPO/lua/?.lua;$REPO/lua/?/init.lua;" .. package.path
+require("rex-markdown").setup{ auto_reload = false, path_search = { "$BAT_STUBS" } }
+EOF
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_BAT" --action md_open "path=$SAMPLE" "renderer=bat" 2>"$SCRATCH/err.log") &&
+   bblk=$(echo "$out" | jq -er '.block_id') &&
+   [[ "$(echo "$out" | jq -r '.renderer')" == "bat" ]] &&
+   wait_for_pane "$bblk" "hello minimal path" 5; then
+  ok "md_open renderer=bat rendered file in split pane"
+else
+  bad "md_open renderer=bat" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 1c. md_open with spaces/quotes in path and non-markdown .txt extension; missing file errors
+SPECIAL_DIR="$SCRATCH/dir with 'quotes' and \"double\""
+mkdir -p "$SPECIAL_DIR"
+SPECIAL_TXT="$SPECIAL_DIR/my 'note' \"1\".txt"
+printf '# Quoted Path Heading\n\nquoted body\n' > "$SPECIAL_TXT"
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SPECIAL_TXT" "renderer=cat" 2>"$SCRATCH/err.log") &&
+   sblk=$(echo "$out" | jq -er '.block_id') &&
+   wait_for_pane "$sblk" "quoted body" 5; then
+  ok "md_open handles spaces, single/double quotes, and .txt extension"
+else
+  bad "md_open spaces/quotes/txt" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
+if rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SCRATCH/does-not-exist.md" >/dev/null 2>"$SCRATCH/err.log"; then
+  bad "md_open missing file should fail"
+elif grep -qi "does not exist" "$SCRATCH/err.log" && [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq "$before_blocks" ]]; then
+  ok "md_open missing file errors clearly and opens no split"
+else
+  bad "md_open missing file check" "$(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi
 
 # 2. md_pick
@@ -181,12 +262,51 @@ EOF
 before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
 if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_EMPTY_FALLBACK" --action md_paste 2>"$SCRATCH/err.log") &&
    fb_path=$(echo "$out" | jq -er '.path') &&
+   fb_blk=$(echo "$out" | jq -er '.block_id') &&
    grep -qF "# Fallback Prompt Markdown" "$fb_path" &&
    [[ "$(echo "$out" | jq -r '.source')" == "prompt" ]] &&
-   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
-  ok "md_paste empty clipboard falls back cleanly to rex.ui.input and opens split"
+   [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]] &&
+   wait_for_pane "$fb_blk" "Fallback Prompt Markdown" 5; then
+  ok "md_paste empty clipboard falls back cleanly to rex.ui.input and renders split"
 else
   bad "md_paste empty clipboard fallback" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 8. md_paste with multiline Markdown, backticks, quotes, and large paste (>10KB)
+MULTILINE=$'# Multiline `Code` "Quote" '\''Single'\''\n\n```lua\nlocal x = "$(echo should_not_exec)"\n```\n'
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=$MULTILINE" "renderer=cat" 2>"$SCRATCH/err.log") &&
+   ml_blk=$(echo "$out" | jq -er '.block_id') &&
+   wait_for_pane "$ml_blk" '$(echo should_not_exec)' 5; then
+  ok "md_paste renders multiline Markdown with backticks, quotes, and shell metacharacters"
+else
+  bad "md_paste multiline/backticks/quotes" "$out cap=[$(rex block capture -s "$SESSION" -b "${ml_blk:-}" --trim 2>&1)]"
+fi
+
+LARGE_MD=$(python3 -c 'print("# Large Paste\n\n" + ("line of markdown content\n" * 500) + "LARGE_END_MARKER\n")')
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=$LARGE_MD" "renderer=cat" 2>"$SCRATCH/err.log") &&
+   lg_path=$(echo "$out" | jq -er '.path') &&
+   grep -qF "LARGE_END_MARKER" "$lg_path"; then
+  ok "md_paste handles large multiline paste (>12KB)"
+else
+  bad "md_paste large paste" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 9. md_paste pruning >20 files and md_reopen after md_paste
+for i in $(seq -w 1 22); do
+  printf '# Old %s\n' "$i" > "$PASTE_DIR/paste-20250101-0000${i}.md"
+done
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=# Prune Check" "renderer=cat" 2>"$SCRATCH/err.log") &&
+   pr_path=$(echo "$out" | jq -er '.path') &&
+   pr_count=$(find "$PASTE_DIR" -maxdepth 1 -name 'paste-*.md' | wc -l | tr -d ' ') &&
+   [[ "$pr_count" -le 20 ]] &&
+   [[ ! -e "$PASTE_DIR/paste-20250101-000001.md" ]] &&
+   re_out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_reopen "renderer=cat" 2>"$SCRATCH/err.log") &&
+   re_blk=$(echo "$re_out" | jq -er '.block_id') &&
+   [[ "$(echo "$re_out" | jq -r '.path')" == "$pr_path" ]] &&
+   wait_for_pane "$re_blk" "# Prune Check" 5; then
+  ok "md_paste prunes >20 paste files and md_reopen renders the newest paste"
+else
+  bad "md_paste pruning + md_reopen" "count=${pr_count:-?} out=${out:-}"
 fi
 
 rex session kill "$SESSION" >/dev/null 2>&1 && SESSION=""
