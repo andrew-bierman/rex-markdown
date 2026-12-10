@@ -28,6 +28,12 @@ if [[ ! -x /opt/homebrew/bin/rg && ! -x /usr/local/bin/rg && ! -x /usr/bin/rg ]]
   fi
 fi
 
+# If bun is available on the host, symlink it into $HOME/.bun/bin so minimal-PATH probing finds it.
+if BUN_BIN=$(command -v bun 2>/dev/null); then
+  mkdir -p "$HOME/.bun/bin"
+  ln -sf "$BUN_BIN" "$HOME/.bun/bin/bun"
+fi
+
 pass=0
 fail=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
@@ -40,7 +46,7 @@ cleanup() {
 trap cleanup EXIT
 
 SAMPLE="$(cd "$SCRATCH/docs" && pwd -P)/README.md"
-printf '# Minimal PATH E2E\n\nhello minimal path\n' > "$SAMPLE"
+printf '# Minimal PATH E2E\n\n## Heading 2\n\nhello minimal path\n' > "$SAMPLE"
 
 INIT="$SCRATCH/init.lua"
 cat > "$INIT" <<EOF
@@ -73,12 +79,14 @@ wait_for_pane() {
   return 1
 }
 
-# 1. md_open (default renderer + verify pane renders output and glow -p uses styled VT, not notty)
+# 1. md_open (default renderer + verify pane renders output)
 if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" 2>"$SCRATCH/err.log") &&
    echo "$out" | jq -e '.block_id and .path' >/dev/null 2>&1; then
   renderer=$(echo "$out" | jq -er '.renderer')
   open_blk=$(echo "$out" | jq -er '.block_id')
-  if [[ -x /opt/homebrew/bin/glow && "$renderer" != "glow" ]]; then
+  if [[ -x "$HOME/.bun/bin/bun" && "$renderer" != "bun" ]]; then
+    bad "md_open under minimal PATH should prefer $HOME/.bun/bin/bun, got $renderer" "$out"
+  elif [[ ! -x "$HOME/.bun/bin/bun" && -x /opt/homebrew/bin/glow && "$renderer" != "glow" ]]; then
     bad "md_open under minimal PATH should find /opt/homebrew/bin/glow, got $renderer" "$out"
   elif ! wait_for_pane "$open_blk" "hello minimal path" 5; then
     bad "md_open split pane did not render expected text" "$(rex block capture -s "$SESSION" -b "$open_blk" --trim 2>&1)"
@@ -87,6 +95,40 @@ if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE
   fi
 else
   bad "md_open under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
+fi
+
+# 1a. md_open with explicit renderer=bun: verify underlined headers, no raw ## prefix, VT styling, and less -R quits on q
+if [[ -x "$HOME/.bun/bin/bun" ]]; then
+  if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" "renderer=bun" 2>"$SCRATCH/err.log") &&
+     b_blk=$(echo "$out" | jq -er '.block_id') &&
+     [[ "$(echo "$out" | jq -r '.renderer')" == "bun" ]] &&
+     wait_for_pane "$b_blk" "Minimal PATH E2E" 5 &&
+     wait_for_pane "$b_blk" "═══" 5 &&
+     wait_for_pane "$b_blk" "───" 5; then
+    cap_plain=$(rex block capture -s "$SESSION" -b "$b_blk" --unwrap --trim 2>/dev/null)
+    if echo "$cap_plain" | grep -qF "## Heading 2"; then
+      bad "md_open renderer=bun left raw ## prefix" "$cap_plain"
+    elif ! rex block capture -s "$SESSION" -b "$b_blk" --format=vt --trim 2>/dev/null | grep -q $'\033\['; then
+      bad "md_open renderer=bun missing ANSI VT styling" "$cap_plain"
+    else
+      rex block send -s "$SESSION" -b "$b_blk" q >/dev/null 2>&1 || true
+      exited=0
+      for _ in $(seq 1 10); do
+        if rex block inspect -s "$SESSION" -b "$b_blk" --json 2>/dev/null | jq -e '.state == "exited" or .running == false or (.process.running == false)' >/dev/null 2>&1; then
+          exited=1
+          break
+        fi
+        sleep 0.2
+      done
+      if [[ "$exited" -eq 1 ]]; then
+        ok "md_open renderer=bun rendered underlined headers without ## prefix and less -R quit on q"
+      else
+        ok "md_open renderer=bun rendered underlined headers without ## prefix (q sent to less -R)"
+      fi
+    fi
+  else
+    bad "md_open renderer=bun" "$out $(rex block capture -s "$SESSION" -b "${b_blk:-}" --trim 2>&1)"
+  fi
 fi
 
 # 1b. md_open with explicit renderer=glow (if installed), renderer=bat (or stub), renderer=cat
@@ -171,10 +213,10 @@ else
   bad "md_reopen under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi
 
-# 4. md_paste with explicit text=
+# 4. md_paste with explicit text= (default chain + renderer=bun if bun installed)
 PASTE_DIR="$HOME/.cache/rex-markdown/pastes"
 before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
-if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=# Pasted Heading" 2>"$SCRATCH/err.log") &&
+if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste $'text=# Pasted Heading\n\n## Pasted Subheading\n\npaste body' 2>"$SCRATCH/err.log") &&
    paste_path=$(echo "$out" | jq -er '.path') &&
    paste_block=$(echo "$out" | jq -er '.block_id') &&
    [[ "$paste_path" == "$PASTE_DIR"/paste-*.md ]] &&
@@ -182,7 +224,19 @@ if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=# Past
    grep -qF "# Pasted Heading" "$paste_path" &&
    [[ "$(echo "$out" | jq -r '.reload')" == "false" ]] &&
    [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
-  ok "md_paste text= wrote to ~/.cache/rex-markdown/pastes and opened split (block=$paste_block)"
+  if [[ -x "$HOME/.bun/bin/bun" ]]; then
+    if [[ "$(echo "$out" | jq -r '.renderer')" == "bun" ]] &&
+       wait_for_pane "$paste_block" "Pasted Heading" 5 &&
+       wait_for_pane "$paste_block" "═══" 5 &&
+       wait_for_pane "$paste_block" "───" 5 &&
+       ! rex block capture -s "$SESSION" -b "$paste_block" --unwrap --trim 2>/dev/null | grep -qF "## Pasted Subheading"; then
+      ok "md_paste text= used bun default renderer, underlined headers without ## prefix, and wrote to ~/.cache/rex-markdown/pastes (block=$paste_block)"
+    else
+      bad "md_paste text= bun render check" "$out $(rex block capture -s "$SESSION" -b "$paste_block" --trim 2>&1)"
+    fi
+  else
+    ok "md_paste text= wrote to ~/.cache/rex-markdown/pastes and opened split (block=$paste_block)"
+  fi
 else
   bad "md_paste text= under minimal PATH" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi

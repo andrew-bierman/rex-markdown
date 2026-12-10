@@ -47,7 +47,7 @@ local function probe_from(found)
 end
 
 local ALL = {
-  rdxt = "/bin/rdxt", mdd = "/bin/mdd", mdfried = "/bin/mdfried", glow = "/bin/glow",
+  rdxt = "/bin/rdxt", mdd = "/bin/mdd", bun = "/bin/bun", mdfried = "/bin/mdfried", glow = "/bin/glow",
   mdcat = "/bin/mdcat", bat = "/bin/bat", cat = "/bin/cat", watchexec = "/bin/watchexec",
 }
 local function without(t, ...)
@@ -63,7 +63,7 @@ local FILE = "/work/docs/PLAN.md"
 
 test("configure{} yields documented defaults and the default chain order", function()
   local cfg = M.configure()
-  eq(cfg.renderers, { "glow", "mdfried", "mdcat", "bat", "cat" })
+  eq(cfg.renderers, { "bun", "glow", "mdfried", "mdcat", "bat", "cat" })
   eq(cfg.auto_reload, true)
   eq(cfg.glob, "*.md")
   eq(cfg.width, nil)
@@ -78,7 +78,7 @@ end)
 
 test("configure does not mutate the defaults between calls", function()
   M.configure({ renderers = { "bat" } })
-  eq(M.configure().renderers[1], "glow")
+  eq(M.configure().renderers[1], "bun")
 end)
 
 test("unknown renderer name raises and names it and the valid names", function()
@@ -193,10 +193,10 @@ test("every renderer missing: skip list covers every adapter in chain order, not
   local cfg = M.configure()
   local r = M.resolve(cfg, probe_from({}), { file = FILE, has_font_family = true })
   assert(not r.ok)
-  eq(#r.skipped, 5)
+  eq(#r.skipped, 6)
   local names = {}
   for i, s in ipairs(r.skipped) do names[i] = s.name end
-  eq(names, { "glow", "mdfried", "mdcat", "bat", "cat" })
+  eq(names, { "bun", "glow", "mdfried", "mdcat", "bat", "cat" })
 end)
 
 test("a path with spaces stays one argv element, also inside the watchexec wrapper", function()
@@ -337,6 +337,7 @@ test("search_dirs includes Homebrew and user-local bins under minimal launchd PA
   assert(has["/usr/local/bin"], "missing /usr/local/bin")
   assert(has["/Users/test/.local/bin"], "missing ~/.local/bin")
   assert(has["/Users/test/.cargo/bin"], "missing ~/.cargo/bin")
+  assert(has["/Users/test/.bun/bin"], "missing ~/.bun/bin")
   assert(has["/Users/test/.local/share/mise/shims"], "missing mise shims")
   assert(has["/usr/bin"] and has["/bin"], "missing system bins")
 end)
@@ -436,6 +437,68 @@ test("paths with quotes, spaces, and non-markdown extensions stay intact in argv
   eq(r.ok, true)
   eq(r.adapter, "bat")
   eq(r.argv, { "/usr/bin/bat", "--paging=never", "-l", "markdown", special })
+end)
+
+-- Bun adapter -----------------------------------------------------------------
+
+test("bun with reload runs under watchexec with stdout Bun.markdown.ansi script", function()
+  local cfg = M.configure({ renderers = { "bun" } })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "bun")
+  eq(r.reload, true)
+  eq(r.reload_via, "watchexec")
+  eq(r.argv, {
+    "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--shell=none",
+    "--ignore-nothing", "-c", "-r", "--", "/bin/bun",
+    "-e", "process.stdout.write(Bun.markdown.ansi(await Bun.file(process.argv[1]).text()))",
+    FILE,
+  })
+end)
+
+test("bun without reload or watchexec runs via /usr/bin/less -R pager", function()
+  local cfg = M.configure({ renderers = { "bun" }, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "bun")
+  eq(r.reload, false)
+  eq(r.argv[1], "/bin/bun")
+  eq(r.argv[2], "-e")
+  assert(r.argv[3]:find("/usr/bin/less", 1, true) and r.argv[3]:find("-R", 1, true), r.argv[3])
+  eq(r.argv[4], FILE)
+
+  local no_wx = M.resolve(M.configure({ renderers = { "bun" } }), probe_from(without(ALL, "watchexec")), { file = FILE })
+  assert(no_wx.ok)
+  eq(no_wx.reload, false)
+  assert(no_wx.reload_note and no_wx.reload_note:find("watchexec", 1, true))
+  eq(no_wx.argv, r.argv)
+end)
+
+test("default chain falls back from bun to glow when bun probe fails", function()
+  local cfg = M.configure({ auto_reload = false })
+  local r = M.resolve(cfg, function(adapter)
+    if adapter.binary == "bun" then
+      return nil, "`/bin/bun` is present but does not run (exit 1)"
+    end
+    return probe_from(ALL)(adapter)
+  end, { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "glow")
+  eq(#r.skipped, 1)
+  eq(r.skipped[1].name, "bun")
+  assert(r.skipped[1].reason:find("does not run", 1, true), r.skipped[1].reason)
+end)
+
+test("renderer=bun override forces bun and does not fall back", function()
+  local cfg = M.configure()
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE, only = "bun", auto_reload = false })
+  assert(r.ok)
+  eq(r.adapter, "bun")
+  eq(#r.skipped, 0)
+  local miss = M.resolve(cfg, probe_from(without(ALL, "bun")), { file = FILE, only = "bun" })
+  assert(not miss.ok)
+  eq(#miss.skipped, 1)
+  eq(miss.skipped[1].name, "bun")
 end)
 
 print(string.format("\n%d tests, %d failed", total, failures))

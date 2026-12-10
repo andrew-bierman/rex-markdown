@@ -1,7 +1,7 @@
 -- rex-markdown: read Markdown in a Rex split, using whichever renderer you have.
 --
 -- rex-markdown is an orchestration layer, not a renderer. It picks the first usable renderer from an
--- ordered chain (rdxt, mddog, mdfried, glow, mdcat, bat, cat), builds its command line, and opens
+-- ordered chain (rdxt, mddog, bun, mdfried, glow, mdcat, bat, cat), builds its command line, and opens
 -- it in a split beside the current pane. See README.md for install and settings, and docs/DESIGN.md
 -- for the reasoning.
 --
@@ -31,6 +31,7 @@ local M = {}
 --   always_live       builtin reload that cannot be turned off
 --   reload_flags      flags that turn builtin reload on
 --   flags             always passed, before everything else
+--   watch_flags       passed only when a watchexec wrapper is in play
 --   idle_flags        passed only when no watchexec wrapper is in play (for example glow's pager)
 --   width_flag        flag taking a column count; width_zero says 0 is documented as valid
 --   theme_flag        flag taking a theme or style name
@@ -41,6 +42,16 @@ M.adapters = {
   },
   mddog = {
     binary = "mdd", probe_args = { "-V" }, reload = "builtin", always_live = true,
+  },
+  bun = {
+    binary = "bun",
+    probe_args = { "-e", "if (typeof Bun?.markdown?.ansi !== 'function') process.exit(1)" },
+    reload = "external",
+    watch_flags = { "-e", "process.stdout.write(Bun.markdown.ansi(await Bun.file(process.argv[1]).text()))" },
+    idle_flags = {
+      "-e",
+      'const out = Bun.markdown.ansi(await Bun.file(process.argv[1]).text()); const p = Bun.spawn(["/usr/bin/less", "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited);',
+    },
   },
   mdfried = {
     binary = "mdfried", probe_args = { "-V" }, reload = "builtin", reload_flags = { "--watch" },
@@ -77,11 +88,11 @@ M.clipboard_tools = {
 M.PASTE_MAX_FILES = 20
 
 -- Every adapter name, for validation and error messages.
-M.all_renderers = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" }
+M.all_renderers = { "rdxt", "mddog", "bun", "mdfried", "glow", "mdcat", "bat", "cat" }
 
 -- Default chain: renderers that were run against a real Rex server first. rdxt and mddog were never
 -- run here, so they are opt-in: list them in `renderers` or force one with renderer=NAME.
-M.default_renderers = { "glow", "mdfried", "mdcat", "bat", "cat" }
+M.default_renderers = { "bun", "glow", "mdfried", "mdcat", "bat", "cat" }
 
 local function valid_names()
   return table.concat(M.all_renderers, ", ")
@@ -248,6 +259,7 @@ local function build(name, adapter, path, cfg, probe, file, auto_reload)
     end
     if watchexec then
       wrapper = watch_wrapper(watchexec, file)
+      append(flags, adapter.watch_flags)
       reload, via = true, "watchexec"
     else
       append(flags, adapter.idle_flags)
@@ -481,6 +493,7 @@ function M.search_dirs(cfg, env_path, home_dir)
   add(h .. "/.local/share/mise/shims")
   add(h .. "/.local/bin")
   add(h .. "/.cargo/bin")
+  add(h .. "/.bun/bin")
   for d in (env_path ~= nil and env_path or (os.getenv("PATH") or "")):gmatch("[^:]+") do add(d) end
   add("/opt/homebrew/bin")
   add("/usr/local/bin")
