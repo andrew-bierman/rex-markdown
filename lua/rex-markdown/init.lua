@@ -377,20 +377,22 @@ local function read_first_line(path)
   return line
 end
 
-local function search_dirs(cfg)
+function M.search_dirs(cfg, env_path, home_dir)
   local dirs, seen = {}, {}
+  local h = home_dir ~= nil and home_dir or home()
   local function add(dir)
     if dir ~= "" and not seen[dir] then
       seen[dir] = true
       dirs[#dirs + 1] = dir
     end
   end
-  for _, d in ipairs(cfg.path_search) do add(d) end
-  -- mise installs are not on the server's PATH, so look at its shims explicitly.
-  add(home() .. "/.local/share/mise/shims")
-  add(home() .. "/.local/bin")
-  add(home() .. "/.cargo/bin")
-  for d in (os.getenv("PATH") or ""):gmatch("[^:]+") do add(d) end
+  for _, d in ipairs((cfg and cfg.path_search) or {}) do add(d) end
+  -- mise, Homebrew (Apple Silicon) and user-local installs are not on a launchd server's minimal PATH.
+  add(h .. "/.local/share/mise/shims")
+  add(h .. "/.local/bin")
+  add(h .. "/.cargo/bin")
+  for d in (env_path ~= nil and env_path or (os.getenv("PATH") or "")):gmatch("[^:]+") do add(d) end
+  add("/opt/homebrew/bin")
   add("/usr/local/bin")
   add("/usr/bin")
   add("/bin")
@@ -401,7 +403,7 @@ end
 -- no active version; running it fails, so every candidate is tried in order and the first one that
 -- runs wins. The first failure is reported only when nothing works.
 local function make_probe(cfg)
-  local dirs = search_dirs(cfg)
+  local dirs = M.search_dirs(cfg)
   local cache = {}
   return function(adapter)
     local hit = cache[adapter.binary]
@@ -483,7 +485,7 @@ local function base_dir(ctx)
   if config.root then return config.root end
   if ctx.block_id ~= nil then
     -- Lua reference, rex.block.call, terminal method `process`
-    local ok, info = pcall(rex.block.call, TERMINAL, "process", { block_id = ctx.block_id })
+    local ok, info = pcall(rex.block.call, TERMINAL, "process", { session_id = ctx.session_id, block_id = ctx.block_id })
     if ok and type(info) == "table" and type(info.foreground) == "table"
       and type(info.foreground.cwd) == "string" and info.foreground.cwd ~= "" then
       return info.foreground.cwd

@@ -329,5 +329,17 @@ test("dirname and basename split on the last slash", function()
   eq(M.basename("/a/b/c.md"), "c.md")
 end)
 
+test("search_dirs includes Homebrew and user-local bins under minimal launchd PATH", function()
+  local dirs = M.search_dirs(M.configure(), "/usr/bin:/bin", "/Users/test")
+  local has = {}
+  for _, d in ipairs(dirs) do has[d] = true end
+  assert(has["/opt/homebrew/bin"], "missing /opt/homebrew/bin")
+  assert(has["/usr/local/bin"], "missing /usr/local/bin")
+  assert(has["/Users/test/.local/bin"], "missing ~/.local/bin")
+  assert(has["/Users/test/.cargo/bin"], "missing ~/.cargo/bin")
+  assert(has["/Users/test/.local/share/mise/shims"], "missing mise shims")
+  assert(has["/usr/bin"] and has["/bin"], "missing system bins")
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)

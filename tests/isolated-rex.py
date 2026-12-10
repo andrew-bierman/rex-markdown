@@ -61,6 +61,10 @@ def run(root, binary, fixture):
         if result.returncode == 0 or endpoint.removeprefix("unix://") not in result.stderr:
             raise RuntimeError("Rex did not refuse the missing fixture endpoint")
 
+    server_env = dict(env)
+    if os.environ.get("REX_SERVER_MINIMAL_PATH") == "1":
+        server_env["PATH"] = "/usr/bin:/bin"
+
     require_unreachable()
     with (root / "rex.log").open("w+") as log:
         server = subprocess.Popen(
@@ -68,7 +72,7 @@ def run(root, binary, fixture):
              "--config", str(config), "--state-dir", str(root / "server"),
              "--block-dir", str(root / "blocks"), "--restore=false", "--tailscale=false",
              "--no-fs", "--log-level=warn"],
-            env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            env=server_env, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             start_new_session=True,
         )
         try:
@@ -111,9 +115,11 @@ if __name__ == "__main__":
     rex = shutil.which("rex")
     if rex is None:
         raise SystemExit("Rex is required on PATH (verified with preview.25 / API 24)")
-    # A short path leaves space under Unix socket pathname limits on macOS and Linux.
-    parent = os.environ.get("TMPDIR", "/tmp")
+    # A short path under ~/.cache avoids /tmp (RAM tmpfs) and stays under Unix socket limits.
+    parent = os.environ.get("TMPDIR")
     if not parent:
-        raise SystemExit("TMPDIR must name an existing directory")
-    with tempfile.TemporaryDirectory(prefix="rex-test-", dir=parent) as tmp:
+        cache_base = Path.home() / ".cache" / "rex-markdown" / "t"
+        cache_base.mkdir(parents=True, exist_ok=True)
+        parent = str(cache_base)
+    with tempfile.TemporaryDirectory(prefix="r-", dir=parent) as tmp:
         raise SystemExit(run(Path(tmp).absolute(), os.path.abspath(rex), sys.argv[1:]))
