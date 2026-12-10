@@ -223,14 +223,19 @@ end
 
 -- Wrap a renderer command so the pane re-renders when the file changes. watchexec's own help
 -- advises watching the containing directory and filtering by file name, because some editors
--- replace the file on save. A name with glob characters falls back to watching the file itself.
-local function watch_wrapper(watchexec, file)
-  local base = M.basename(file)
+-- replace the file on save. Watch the file directly when the filter would misinterpret its name.
+local function watch_wrapper(watchexec, watch_path)
+  local base = M.basename(watch_path)
   local argv = { watchexec }
-  if base:find("[%*%?%[%]{}!]") then
-    append(argv, { "-w", file })
+  if base:find("[%*%?%[%]{}!]") or base:find("\\", 1, true) or base:find("%s$") then
+    append(argv, { "-w", watch_path })
   else
-    append(argv, { "-W", M.dirname(file), "-f", base })
+    append(argv, { "-W", M.dirname(watch_path) })
+    if base:sub(1, 1) == "-" then
+      argv[#argv + 1] = "--filter=" .. base
+    else
+      append(argv, { "-f", base })
+    end
   end
   -- --shell=none: watchexec otherwise joins the command into one string and runs it through a shell,
   -- so a file name like `a;touch x.md` would execute. With none, each argv element is passed to
@@ -240,7 +245,7 @@ local function watch_wrapper(watchexec, file)
 end
 
 -- Build the result for one adapter that is installed and usable.
-local function build(name, adapter, path, cfg, probe, file, auto_reload)
+local function build(name, adapter, path, cfg, probe, opts, auto_reload)
   local flags = copy_list(adapter.flags or {})
   local reload, via, note = false, nil, nil
   local wrapper = nil
@@ -258,7 +263,8 @@ local function build(name, adapter, path, cfg, probe, file, auto_reload)
       watchexec, why = probe(M.watcher)
     end
     if watchexec then
-      wrapper = watch_wrapper(watchexec, file)
+      local watch_path = opts.resolve_watch_path and opts.resolve_watch_path(opts.file)
+      wrapper = watch_wrapper(watchexec, watch_path or opts.file)
       append(flags, adapter.watch_flags)
       reload, via = true, "watchexec"
     else
@@ -280,7 +286,7 @@ local function build(name, adapter, path, cfg, probe, file, auto_reload)
   local argv = wrapper or {}
   argv[#argv + 1] = path
   append(argv, flags)
-  argv[#argv + 1] = file
+  argv[#argv + 1] = opts.file
 
   return { ok = true, adapter = name, path = path, argv = argv, reload = reload, reload_via = via, reload_note = note }
 end
@@ -289,7 +295,8 @@ end
 --   cfg    result of M.configure
 --   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
 --   opts   file (absolute path), has_font_family (bool), only (renderer name to force),
---          auto_reload (optional bool override)
+--          auto_reload (optional bool override), resolve_watch_path (optional function(file)
+--          returning the absolute watch path or nil)
 -- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
 -- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
 function M.resolve(cfg, probe, opts)
@@ -315,7 +322,7 @@ function M.resolve(cfg, probe, opts)
       path, reason = probe(adapter)
     end
     if path then
-      local result = build(name, adapter, path, cfg, probe, opts.file, auto_reload)
+      local result = build(name, adapter, path, cfg, probe, opts, auto_reload)
       result.skipped = skipped
       return result
     end
@@ -463,6 +470,14 @@ local function check_file(file)
   if not test_path("-f", file) then return "is not a regular file (directory, pipe, socket or device)" end
   if not test_path("-r", file) then return "is not readable" end
   return nil
+end
+
+local function resolve_watch_path(file)
+  local r = rex.exec({ "realpath", file }, { timeout = 2 })
+  if r and r.ok then
+    local path = r.stdout:gsub("\n$", "")
+    if path:sub(1, 1) == "/" and not path:find("\0", 1, true) then return path end
+  end
 end
 
 local function file_is_large(file)
@@ -724,6 +739,7 @@ local function open_file(ctx, file, only, opts)
     has_font_family = mdfried_has_font_family(),
     only = only,
     auto_reload = opts and opts.auto_reload,
+    resolve_watch_path = resolve_watch_path,
   })
   if not result.ok then error(M.format_failure(result, file), 0) end
 
