@@ -54,7 +54,7 @@ Check it, then reload:
 rex config check && rex config reload
 ```
 
-`rex config check` validates your whole `init.lua` and should report 3 actions and no complaints. The actions only exist after the reload. If `rex do md_open` says `no action named md_open`, the snippet is missing or the reload did not run. Confirm with `rex actions | grep md_`. The `package.path` line is only needed because the plugin lives outside your config directory. `examples/init-snippet.lua` has the same lines with every setting listed.
+`rex config check` validates your whole `init.lua` and should report 4 actions and no complaints. The actions only exist after the reload. If `rex do md_open` says `no action named md_open`, the snippet is missing or the reload did not run. Confirm with `rex actions | grep md_`. The `package.path` line is only needed because the plugin lives outside your config directory. `examples/init-snippet.lua` has the same lines with every setting listed.
 
 </details>
 
@@ -66,6 +66,8 @@ From a pane in a repo with Markdown files:
 rex do md_pick                          # pick a file from this directory
 rex do md_open path=README.md           # open one file
 rex do md_open path=README.md renderer=cat
+rex do md_paste                         # render Markdown from the system clipboard
+rex do md_paste text="# Quick note"     # render inline Markdown
 ```
 
 A split opens to the right with the rendered file. Edit the file and the pane updates. Real output from a throwaway session, with `glow` and `watchexec`:
@@ -97,6 +99,7 @@ If a renderer is missing or broken, the output says so and the next one in the c
 | `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against the same directory the picker searches. `renderer=glow` forces one renderer for this call and never falls back. |
 | `md_pick` | Picker over the Markdown files under the current directory, plans and top-level files first. Takes `renderer=`. |
 | `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-markdown/last`, so it survives `rex config reload`. Takes `renderer=`. |
+| `md_paste` | Renders Markdown from `text=`, the system clipboard (`pbpaste` on macOS; `wl-paste`, `xclip`, or `xsel` on Linux), or an interactive input prompt (`prompt=true`, or automatically when the clipboard is empty). Writes a snapshot to `~/.cache/rex-markdown/pastes/paste-<timestamp>.md` (pruning older files past 20), updates `md_reopen` state, and opens it in a split without `watchexec`. Takes `text=`, `renderer=`, and `prompt=`. |
 
 Each action opens a horizontal split to the right of the invoking pane at a 50% ratio and leaves focus where it was. Each call adds a split; rex-markdown does not replace or close an earlier one. The result of `rex do` names the renderer, whether reload is on, and every skipped renderer with its reason.
 
@@ -164,12 +167,12 @@ If `watchexec` is missing, the file still opens without reload and the notice sa
 - **Rex is a preview** (`0.1.0-preview.22`). API names may change; every `rex.*` call in `lua/rex-markdown/init.lua` has a comment naming the docs section it relies on.
 - **Tested headlessly on Linux and macOS.**
 
-"Verified" below means observed in the headless `tests/rex/smoke.sh` suite or the 36 tests in `tests/core_test.lua`. The macOS run used Rex preview.25 (API 24).
+"Verified" below means observed in the headless `tests/rex/smoke.sh` and `tests/rex/minimal-path-e2e.sh` suites or the 44 tests in `tests/core_test.lua`. The macOS run used Rex preview.25 (API 24).
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
-| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering | Verified | `tests/core_test.lua` (36 tests, pure Lua 5.1 and LuaJIT) |
-| Module loads with `rex config check`, registers three actions, no warnings | Verified | smoke test |
+| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering, paste helpers | Verified | `tests/core_test.lua` (44 tests, pure Lua 5.1 and LuaJIT) |
+| Module loads with `rex config check`, registers four actions, no warnings | Verified | smoke test |
 | `md_open path=...` opens exactly one split, which runs the chosen renderer | Verified | smoke test, with a stub renderer and real `glow` |
 | The invoking pane keeps focus; the split is horizontal at ratio 0.5 | Verified | smoke test, `rex session inspect` |
 | Reload through `watchexec` after an append, and after replace-by-rename | Verified | smoke test, stub renderer and real `glow` |
