@@ -4,7 +4,7 @@ Show a Markdown file in a split beside your terminal in [Rex](https://www.superl
 
 ## Why
 
-Agents write plans and notes as Markdown. Reading raw Markdown in an editor, or a viewer in another window, breaks your flow. This opens the file in a pane next to the one you are working in and re-renders it on save. It is a small Lua module, not a renderer: it picks the first installed renderer from a list (`glow`, `mdcat`, `bat`, `cat`, and others) and tells you which one ran and why the others were skipped.
+Agents write plans and notes as Markdown. Reading raw Markdown in an editor, or a viewer in another window, breaks your flow. This opens the file in a pane next to the one you are working in and re-renders it on save. It is a small Lua module, not a renderer: it picks the first installed renderer from a list (`bun`, `glow`, `mdcat`, `bat`, `cat`, and others) and tells you which one ran and why the others were skipped.
 
 ## Install
 
@@ -118,7 +118,7 @@ All settings are optional. `setup{}` rejects unknown keys and wrong types with a
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `renderers` | `{ "glow", "mdfried", "mdcat", "bat", "cat" }` | Ordered chain. Your list replaces it. The first renderer that is installed and runs is used. `rdxt` and `mddog` are valid but opt-in, because neither was ever run here; add them to the list or force one with `renderer=NAME`. |
+| `renderers` | `{ "bun", "glow", "mdfried", "mdcat", "bat", "cat" }` | Ordered chain. Your list replaces it. The first renderer that is installed and runs is used. `rdxt` and `mddog` are valid but opt-in, because neither was ever run here; add them to the list or force one with `renderer=NAME`. |
 | `auto_reload` | `true` | Re-render when the file changes. See [Reload](#reload). |
 | `glob` | `"*.md"` | Passed to `rg --files --follow -g` for the picker. Symlinked files are listed; `.gitignore`, `.ignore` and hidden files and directories are skipped (ripgrep defaults). The picker shows at most 2000 files and says so in its title when more match. |
 | `root` | unset | Directory the picker searches. Default: the working directory of the program in the invoking pane, then the directory of the last opened file. There is no `$HOME` fallback: with none of those, the picker asks you to set `root`. Must be absolute or start with `~`. |
@@ -126,7 +126,7 @@ All settings are optional. `setup{}` rejects unknown keys and wrong types with a
 | `theme` | unset | Style name. Passed only to `glow -s` and `bat --theme`. `mdfried` reads its own config file. |
 | `path_search` | `{}` | Extra directories searched first for renderer binaries. A leading `~` is expanded. |
 
-Binaries are found in `path_search`, `~/.local/share/mise/shims`, `~/.local/bin`, `~/.cargo/bin`, the Rex server's `PATH`, then `/usr/local/bin`, `/usr/bin` and `/bin`. The server's `PATH` usually lacks tools installed with mise, which is why the shims directory is searched explicitly.
+Binaries are found in `path_search`, `~/.local/share/mise/shims`, `~/.local/bin`, `~/.cargo/bin`, `~/.bun/bin`, the Rex server's `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`. The server's `PATH` usually lacks tools installed with mise, which is why the shims directory is searched explicitly.
 
 Each binary that is found is run once with `--version` or `-V` before it is chosen. A mise shim exists for any tool ever installed, even one with no active version, and running it fails; rex-markdown skips it and says so. If you see "is present but does not run", activate the tool with `mise use -g TOOL@VERSION`.
 
@@ -136,6 +136,7 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 | --- | --- | --- | --- |
 | `rdxt` | [travelingflwr/rex-doc](https://github.com/travelingflwr/rex-doc) release for Linux | Its own (polls every 400 ms, per its source) | Not installed here, so never run through rex-markdown. |
 | `mddog` (binary `mdd`) | `mise use -g github:qu8n/mddog@v1.4.0` | Its own (file watcher, per its source) | Pin the tag: `@latest` resolved to 1.3.0, which has no Linux asset. Draws images, so it needs a terminal that paints kitty graphics. |
+| `bun` | [bun.sh](https://bun.sh) (1.3+ with `Bun.markdown.ansi`) | Through `watchexec` | Uses `Bun.markdown.ansi`; opens in `/usr/bin/less -R` when reload is off. |
 | `mdfried` | `mise use -g github:benjajaja/mdfried` | `--watch`, added when `auto_reload` is on | Skipped unless `font_family` is set in `~/.config/mdfried/config.toml`; otherwise its first run blocks on a font prompt. The name must match `fc-list` exactly. Headings are kitty images. |
 | `glow` | `mise use -g glow` or your package manager | Through `watchexec` | Runs as a pager (`-p`) when nothing watches it. |
 | `mdcat` | `mise use -g github:swsnr/mdcat` | Through `watchexec` | Detects Rex as plain ANSI, so no images. |
