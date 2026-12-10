@@ -103,7 +103,48 @@ else
   skp "wrapper check (needs watchexec 2.8.0)"
 fi
 
-# 3. Reload: appending to the file re-runs the renderer in the pane within 10 seconds.
+check_linked_reload() {
+  local link="$SCRATCH/links/$1" target="$SCRATCH/docs/$2"
+  local before out link_blk reopen_blk
+  mkdir -p "$SCRATCH/links" "$SCRATCH/docs"
+  printf '# Linked heading\n\nLINKED-INITIAL\n' > "$target"
+  ln -s "../docs/$2" "$link"
+  before=$(block_count)
+  out=$(rexdo cfg md_open path="$link")
+  link_blk=$(echo "$out" | block_from)
+  if [ -n "$link_blk" ] && [ "$(block_count)" -eq $((before + 1)) ] &&
+     grep -Fq "\"path\":\"$link\"" <<< "$out" && grep -Fq '"reload":true' <<< "$out"; then
+    ok "md_open reports $1 with reload enabled for target $2"
+
+    wait_for "$link_blk" "last=LINKED-INITIAL" 10 \
+      && ok "linked preview pane $link_blk shows LINKED-INITIAL from $2" \
+      || bad "initial linked preview for $2" "$(capture "$link_blk")"
+    printf 'LINKED-TARGET-EDIT\n' >> "$target"
+    if wait_for "$link_blk" "last=LINKED-TARGET-EDIT" 10 && [ "$(block_count)" -eq $((before + 1)) ]; then
+      ok "linked preview pane $link_blk shows LINKED-TARGET-EDIT after appending to $2 with no new split"
+    else
+      bad "same-pane reload after appending to $2" "$(capture "$link_blk")"
+    fi
+
+    if [ "$(cat "$HOME/.cache/rex-markdown/last" 2>/dev/null)" = "$link" ]; then
+      ok "the reopen cache stores the opened link path for $1"
+    else
+      bad "linked preview cache path for $1"
+    fi
+    out=$(rexdo cfg md_reopen)
+    reopen_blk=$(echo "$out" | block_from)
+    if [ -n "$reopen_blk" ] && [ "$(block_count)" -eq $((before + 2)) ] &&
+       grep -Fq "\"path\":\"$link\"" <<< "$out" && wait_for "$reopen_blk" "last=LINKED-TARGET-EDIT" 10; then
+      ok "md_reopen reports $1 and renders the edited $2"
+    else
+      bad "reopen linked preview for $2" "$out"
+    fi
+  else
+    bad "open linked preview for $2" "$out"
+  fi
+}
+
+# 3. Reload: edits re-run the renderer in the pane within 10 seconds.
 if [ -n "$WX_DIR" ]; then
   echo "appended line" >> "$SAMPLE"
   wait_for "$blk" "last=appended line" 10 \
@@ -115,44 +156,8 @@ if [ -n "$WX_DIR" ]; then
     && ok "ordinary preview pane $blk shows 'replaced file' after replace-by-rename" \
     || bad "reload after rename" "$(capture "$blk")"
 
-  link="$SCRATCH/links/notes.md"
-  target="$SCRATCH/docs/-source.md"
-  mkdir -p "$SCRATCH/links" "$SCRATCH/docs"
-  printf '# Linked heading\n\nLINKED-INITIAL\n' > "$target"
-  ln -s ../docs/-source.md "$link"
-  before=$(block_count)
-  out=$(rexdo cfg md_open path="$link")
-  link_blk=$(echo "$out" | block_from)
-  if [ -n "$link_blk" ] && [ "$(block_count)" -eq $((before + 1)) ] &&
-     grep -Fq "\"path\":\"$link\"" <<< "$out" && grep -Fq '"reload":true' <<< "$out"; then
-    ok "md_open reports the link path with reload enabled"
-
-    wait_for "$link_blk" "last=LINKED-INITIAL" 10 \
-      && ok "linked preview pane $link_blk shows LINKED-INITIAL" \
-      || bad "initial linked preview" "$(capture "$link_blk")"
-    printf 'LINKED-TARGET-EDIT\n' >> "$target"
-    if wait_for "$link_blk" "last=LINKED-TARGET-EDIT" 10 && [ "$(block_count)" -eq $((before + 1)) ]; then
-      ok "linked preview pane $link_blk shows LINKED-TARGET-EDIT after a target append with no new split"
-    else
-      bad "same-pane reload after target append" "$(capture "$link_blk")"
-    fi
-
-    if [ "$(cat "$HOME/.cache/rex-markdown/last" 2>/dev/null)" = "$link" ]; then
-      ok "the reopen cache stores the opened link path"
-    else
-      bad "linked preview cache path"
-    fi
-    out=$(rexdo cfg md_reopen)
-    reopen_blk=$(echo "$out" | block_from)
-    if [ -n "$reopen_blk" ] && [ "$(block_count)" -eq $((before + 2)) ] &&
-       grep -Fq "\"path\":\"$link\"" <<< "$out" && wait_for "$reopen_blk" "last=LINKED-TARGET-EDIT" 10; then
-      ok "md_reopen reports the link path and renders the edited target"
-    else
-      bad "reopen linked preview" "$out"
-    fi
-  else
-    bad "open linked preview" "$out"
-  fi
+  check_linked_reload notes.md -source.md
+  check_linked_reload at-notes.md @source.md
 else
   skp "ordinary-file replace-by-rename reload (needs watchexec 2.8.0)"
   skp "linked target edit and reopen (needs watchexec 2.8.0)"

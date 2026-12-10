@@ -155,14 +155,16 @@ test("failed target resolution watches the opened path", function()
   eq(r.argv, M.resolve(cfg, probe_from(ALL), { file = FILE }).argv)
 end)
 
-test("an option-like target basename uses an attached watchexec filter value", function()
+test("target basenames starting with - or @ use an attached watchexec filter value", function()
   local cfg = M.configure({ renderers = { "glow" } })
-  local r = M.resolve(cfg, probe_from(ALL), {
-    file = FILE,
-    resolve_watch_path = function() return "/work/target/-source.md" end,
-  })
-  eq(r.argv, { "/bin/watchexec", "-W", "/work/target", "--filter=-source.md", "--shell=none",
-    "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
+  for _, name in ipairs({ "-source.md", "@source.md" }) do
+    local r = M.resolve(cfg, probe_from(ALL), {
+      file = FILE,
+      resolve_watch_path = function() return "/work/target/" .. name end,
+    })
+    eq(r.argv, { "/bin/watchexec", "-W", "/work/target", "--filter=" .. name, "--shell=none",
+      "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
+  end
 end)
 
 test("watchexec watches resolved target names with filter syntax directly", function()

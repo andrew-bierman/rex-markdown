@@ -231,7 +231,8 @@ local function watch_wrapper(watchexec, watch_path)
     append(argv, { "-w", watch_path })
   else
     append(argv, { "-W", M.dirname(watch_path) })
-    if base:sub(1, 1) == "-" then
+    -- An attached value avoids option and @argfile parsing of the basename.
+    if base:find("^[-@]") then
       argv[#argv + 1] = "--filter=" .. base
     else
       append(argv, { "-f", base })
