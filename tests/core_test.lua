@@ -419,5 +419,24 @@ test("read_clipboard reports a clear reason when no clipboard tool is available"
   assert(reason:find("pbpaste", 1, true) and reason:find("wl-paste", 1, true), tostring(reason))
 end)
 
+test("files_to_prune orders same-second paste before suffixed pastes", function()
+  local names = {
+    "paste-20261210-040000-02.md",
+    "paste-20261210-040000-01.md",
+    "paste-20261210-040000.md",
+  }
+  eq(M.files_to_prune(names, 2), { "paste-20261210-040000.md" })
+  eq(M.files_to_prune(names, 1), { "paste-20261210-040000.md", "paste-20261210-040000-01.md" })
+end)
+
+test("paths with quotes, spaces, and non-markdown extensions stay intact in argv", function()
+  local cfg = M.configure{ renderers = { "bat", "cat" }, auto_reload = false }
+  local special = [[/tmp/my "quoted" 'dir'/notes.txt]]
+  local r = M.resolve(cfg, probe_from{ bat = "/usr/bin/bat", cat = "/bin/cat" }, { file = special })
+  eq(r.ok, true)
+  eq(r.adapter, "bat")
+  eq(r.argv, { "/usr/bin/bat", "--paging=never", "-l", "markdown", special })
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)

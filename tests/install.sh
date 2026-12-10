@@ -23,6 +23,7 @@ bash "$ROOT/install.sh" --help | grep -q 'REX_CONFIG_DIR' || fail "--help missin
 # (a) REF unset: a newer upstream tag between runs moves HEAD.
 UP="$CFG/upstream"; CFG2="$CFG/cfg2"; mkdir -p "$CFG2"
 git clone -q "$ROOT" "$UP"
+for t in $(git -C "$UP" tag -l); do git -C "$UP" tag -d "$t" >/dev/null; done
 git -C "$UP" -c user.name=t -c user.email=t@example.com tag -f v0.1.0 HEAD
 REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null
 P2="$CFG2/plugins/rex-markdown"
