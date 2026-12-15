@@ -95,8 +95,14 @@ else
   bad "md_open path=..." "$out"
 fi
 if [ -n "$WX_DIR" ]; then
-  # watchexec prints "[Running: COMMAND]" itself, and the stub echoes the argv it was given.
-  wait_for "$blk" "[Running: $STUBS/glow $SAMPLE]" 10 && wait_for "$blk" "FAKE-RENDERER name=glow argv=$SAMPLE" 1 \
+  # A fast redraw can erase the first renderer output. Inspect its actual argv
+  # and verify live rendering through the edits below.
+  printf '%s\0' glow "$SAMPLE" > "$SCRATCH/expected.argv"
+  for i in $(seq 1 100); do
+    [ -s "$HOME/.cache/rex-markdown/renderer.argv" ] && break
+    sleep 0.1
+  done
+  wait_for "$blk" "[Running: $STUBS/glow $SAMPLE]" 10 && cmp -s "$SCRATCH/expected.argv" "$HOME/.cache/rex-markdown/renderer.argv" \
     && ok "pane shows watchexec running the stub glow on the file, without the pager flag" \
     || bad "pane argv under watchexec" "$(capture "$blk")"
 else
@@ -357,4 +363,4 @@ if [ "$left" -eq 0 ]; then ok "no session labelled $LABEL is left behind"; else 
 
 echo
 echo "$pass passed, $fail failed, $skip skipped"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] && [ "$skip" -eq 0 ]
