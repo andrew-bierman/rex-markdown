@@ -10,6 +10,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   fixtures:
+    outputs:
+      unit: ${{ steps.unit.outcome }}
+      e2e: ${{ steps.e2e.outcome }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -23,6 +26,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/lua.tar.gz" -C "$RUNNER_TEMP"
           make -j1 -C "$RUNNER_TEMP/lua-5.1.5/src" generic
       - name: Lua renderer tests and smoke syntax
+        id: unit
         run: |
           "$RUNNER_TEMP/lua-5.1.5/src/lua" tests/core_test.lua
           for fixture in tests/check.sh tests/rex/smoke.sh tests/rex/minimal-path-e2e.sh tests/install.sh install.sh; do bash -n "$fixture"; done
@@ -46,5 +50,20 @@ jobs:
           echo '21839e9840ef592b4d571885ccbd692f54ae5bd4231f3caf29fcf31fa7723afe  watch.tar.xz' | sha256sum -c -
           tar -xJf watch.tar.xz -C rex-bin --strip-components=1 watchexec-2.8.0-x86_64-unknown-linux-gnu/watchexec
       - name: Exercise isolated Rex commands
+        id: e2e
         timeout-minutes: 8
         run: scripts/e2e
+
+  factory-proof:
+    if: always()
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require passing unit and E2E steps
+        env:
+          RESULT: ${{ needs.fixtures.result }}
+          UNIT: ${{ needs.fixtures.outputs.unit }}
+          E2E: ${{ needs.fixtures.outputs.e2e }}
+        run: test "$RESULT/$UNIT/$E2E" = success/success/success
