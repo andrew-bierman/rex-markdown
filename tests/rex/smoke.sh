@@ -357,4 +357,4 @@ if [ "$left" -eq 0 ]; then ok "no session labelled $LABEL is left behind"; else 
 
 echo
 echo "$pass passed, $fail failed, $skip skipped"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] && [ "$skip" -eq 0 ]
