@@ -3,10 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  findJsRuntime,
   findPixelPackageDir,
   getPixelBootstrapDir,
   getRatChatPixelDir,
   parseCliArgs,
+  resolvePixelBinPath,
 } from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rex-markdown-pixel");
@@ -70,6 +72,48 @@ describe("rex-markdown-pixel CLI", () => {
       else delete process.env.PIXEL_PACKAGE_DIR;
       if (prevXdg !== undefined) process.env.XDG_DATA_HOME = prevXdg;
       else delete process.env.XDG_DATA_HOME;
+    }
+  });
+
+  test("resolvePixelBinPath returns dist/bin.js when present and null otherwise", () => {
+    fs.mkdirSync(CACHE_TMP, { recursive: true });
+    const tmpPkg = fs.mkdtempSync(path.join(CACHE_TMP, "rxm-pixel-bin-"));
+    try {
+      expect(resolvePixelBinPath(tmpPkg)).toBeNull();
+
+      const distDir = path.join(tmpPkg, "dist");
+      fs.mkdirSync(distDir, { recursive: true });
+      const binPath = path.join(distDir, "bin.js");
+      fs.writeFileSync(binPath, "#!/usr/bin/env node\n");
+
+      expect(resolvePixelBinPath(tmpPkg)).toBe(binPath);
+    } finally {
+      fs.rmSync(tmpPkg, { recursive: true, force: true });
+    }
+  });
+
+  test("findJsRuntime resolves executable bun or node from PATH", () => {
+    const prevPath = process.env.PATH;
+    fs.mkdirSync(CACHE_TMP, { recursive: true });
+    const tmpBin = fs.mkdtempSync(path.join(CACHE_TMP, "rxm-runtime-"));
+    try {
+      const nonExec = path.join(tmpBin, "bun");
+      fs.writeFileSync(nonExec, "#!/bin/sh\n");
+      fs.chmodSync(nonExec, 0o644);
+
+      const nodeBin = path.join(tmpBin, "node");
+      fs.writeFileSync(nodeBin, "#!/bin/sh\n");
+      fs.chmodSync(nodeBin, 0o755);
+
+      process.env.PATH = tmpBin;
+      expect(findJsRuntime()).toBe(nodeBin);
+
+      fs.chmodSync(nonExec, 0o755);
+      expect(findJsRuntime()).toBe(nonExec);
+    } finally {
+      fs.rmSync(tmpBin, { recursive: true, force: true });
+      if (prevPath !== undefined) process.env.PATH = prevPath;
+      else delete process.env.PATH;
     }
   });
 

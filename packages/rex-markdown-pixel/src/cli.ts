@@ -271,10 +271,42 @@ function resolvePixelAppEntry(): string {
   );
 }
 
+export function findJsRuntime(): string | null {
+  const pathEnv = process.env.PATH ?? "";
+  const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const candidates: string[] = [];
+  for (const dir of pathDirs) {
+    candidates.push(path.join(dir, "bun"), path.join(dir, "node"));
+  }
+  const home = os.homedir();
+  candidates.push(
+    path.join(home, ".bun", "bin", "bun"),
+    "/opt/homebrew/bin/bun",
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    path.join(home, ".local", "share", "mise", "shims", "bun"),
+    path.join(home, ".local", "share", "mise", "shims", "node"),
+  );
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // ignore missing or non-executable candidates
+    }
+  }
+  return null;
+}
+
+export function resolvePixelBinPath(pixelPkgDir: string): string | null {
+  const binPath = path.join(pixelPkgDir, "dist", "bin.js");
+  return fs.existsSync(binPath) ? binPath : null;
+}
+
 async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<number> {
   const pixelPkgDir = findPixelPackageDir();
-  const electronBin = resolveElectronBinary(pixelPkgDir);
-  const bootstrap = path.join(pixelPkgDir, "dist", "bootstrap.js");
   const entry = resolvePixelAppEntry();
 
   const env: Record<string, string | undefined> = {
@@ -284,17 +316,75 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
-  const args = [bootstrap, entry, "--url", bridgeUrl];
-  if (transparent) args.push("--transparent");
+  const pixelBin = resolvePixelBinPath(pixelPkgDir);
+  const jsRuntime = findJsRuntime();
+  if (pixelBin && jsRuntime) {
+    const args = [pixelBin, entry, "--", "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+    const child = spawn(jsRuntime, args, {
+      stdio: "inherit",
+      env,
+    });
+    return new Promise<number>((resolve, reject) => {
+      child.on("error", (err) => reject(err));
+      child.on("close", (code, signal) => {
+        resolve(code ?? (signal ? 128 : 0));
+      });
+    });
+  }
 
-  const child = spawn(electronBin, args, {
-    stdio: "inherit",
-    env,
-  });
+  const electronBin = resolveElectronBinary(pixelPkgDir);
+  const bootstrap = path.join(pixelPkgDir, "dist", "bootstrap.js");
+
+  if (process.stdin.isTTY && !env.PIXEL_TTY) {
+    try {
+      const ttyOut = execFileSync("tty", {
+        stdio: ["inherit", "pipe", "ignore"],
+        encoding: "utf8",
+      }).trim();
+      if (ttyOut.startsWith("/dev/")) {
+        env.PIXEL_TTY = ttyOut;
+      }
+    } catch {
+      // ignore if tty command fails
+    }
+  }
+
+  const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
+  const logDir = path.join(stateHome, "pixel", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const logPath = path.join(logDir, "rex-markdown-pixel.stderr.log");
+  const stderrFd = fs.openSync(logPath, "a");
+
+  const args = [bootstrap, entry, "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+  let child;
+  try {
+    child = spawn(electronBin, args, {
+      stdio: ["inherit", "inherit", stderrFd],
+      env,
+    });
+  } catch (err) {
+    fs.closeSync(stderrFd);
+    throw err;
+  }
 
   return new Promise<number>((resolve, reject) => {
-    child.on("error", (err) => reject(err));
+    let closed = false;
+    const closeFd = () => {
+      if (!closed) {
+        closed = true;
+        try {
+          fs.closeSync(stderrFd);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    child.on("error", (err) => {
+      closeFd();
+      reject(err);
+    });
     child.on("close", (code, signal) => {
+      closeFd();
       resolve(code ?? (signal ? 128 : 0));
     });
   });
