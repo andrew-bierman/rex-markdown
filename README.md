@@ -10,14 +10,14 @@ Agents write plans and notes as Markdown. Reading raw Markdown in an editor, or 
 
 You need:
 
-- Rex `0.1.0-preview.22` or newer (API revision >= 19; Amber's CLI requires Rex API revision >= 18).
+- Rex `1.0.1+` (API revision `>= 31`; Amber's CLI requires Rex API revision >= 18).
 - At least one renderer. `cat` is always there. [glow](https://github.com/charmbracelet/glow) renders best.
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path. Opening a named file works without it.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
 
 ### With Amber (recommended)
 
-Install with [Amber](https://github.com/andrew-bierman/amber):
+Install with [Amber](https://github.com/rawnly/amber):
 
 ```sh
 amber install andrew-bierman/rex-markdown
