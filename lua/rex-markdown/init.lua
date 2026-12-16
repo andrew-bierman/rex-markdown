@@ -362,6 +362,11 @@ function M.resolve_pixel(cfg, probe, opts)
   if not auto_reload then
     argv[#argv + 1] = "--no-watch"
   end
+  local theme = (opts and opts.theme) or (cfg and cfg.theme)
+  if theme ~= nil then
+    argv[#argv + 1] = "--theme"
+    argv[#argv + 1] = theme
+  end
 
   return {
     ok = true,
@@ -881,6 +886,7 @@ local function open_file(ctx, file, only, opts)
     has_font_family = mdfried_has_font_family(),
     only = only,
     auto_reload = opts and opts.auto_reload,
+    theme = opts and opts.theme,
     resolve_watch_path = resolve_watch_path,
   })
   if not result.ok then error(M.format_failure(result, file), 0) end

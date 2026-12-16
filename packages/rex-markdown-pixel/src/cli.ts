@@ -10,8 +10,8 @@ const VERSION = "0.1.0";
 const HELP_TEXT = `rex-markdown-pixel v${VERSION}
 
 Usage:
-  rex-markdown-pixel open <file|-> [--transparent] [--no-watch]
-  rex-markdown-pixel serve <file|-> [--port <n>] [--no-watch] [--transparent]
+  rex-markdown-pixel open <file|-> [--transparent] [--no-watch] [--theme <name>]
+  rex-markdown-pixel serve <file|-> [--port <n>] [--no-watch] [--transparent] [--theme <name>]
   rex-markdown-pixel setup
   rex-markdown-pixel --help | --version
 
@@ -24,6 +24,7 @@ Options:
   --transparent    Enable transparent PixelGUI WebView window
   --no-watch       Disable live file watching / SSE reload
   --port <n>       Port for "serve" mode (default: 0 / ephemeral)
+  --theme <name>   Theme preset name (e.g. auto, tokyo-night, catppuccin-mocha)
   -h, --help       Show this help message
   -v, --version    Show version
 `;
@@ -35,6 +36,7 @@ export interface ParsedArgs {
   transparent: boolean;
   watch: boolean;
   port: number;
+  theme?: string;
 }
 
 export function parseCliArgs(argv: string[]): ParsedArgs {
@@ -76,6 +78,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let transparent = false;
   let watch = true;
   let port = 0;
+  let theme: string | undefined;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -90,6 +93,13 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
         throw new Error(`Invalid port: ${argv[i]}`);
       }
       port = parsed;
+    } else if (arg === "--theme") {
+      if (i + 1 >= argv.length) throw new Error("--theme requires a theme name.");
+      const val = argv[++i];
+      if (!val || val.startsWith("-")) {
+        throw new Error("--theme requires a theme name.");
+      }
+      theme = val;
     } else if (arg === "-") {
       if (fileArg !== undefined || isStdin) {
         throw new Error(`Unexpected argument: ${arg}`);
@@ -112,7 +122,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     watch = false;
   }
 
-  return { command: cmd, fileArg, isStdin, transparent, watch, port };
+  return { command: cmd, fileArg, isStdin, transparent, watch, port, theme };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -305,7 +315,7 @@ export function resolvePixelBinPath(pixelPkgDir: string): string | null {
   return fs.existsSync(binPath) ? binPath : null;
 }
 
-async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<number> {
+async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: string): Promise<number> {
   const pixelPkgDir = findPixelPackageDir();
   const entry = resolvePixelAppEntry();
 
@@ -313,6 +323,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
     ...process.env,
     REX_MD_URL: bridgeUrl,
     REX_MD_TRANSPARENT: transparent ? "1" : "0",
+    ...(theme ? { REX_MD_THEME: theme } : {}),
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
@@ -328,8 +339,17 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
   try {
     const pixelBin = resolvePixelBinPath(pixelPkgDir);
     const jsRuntime = findJsRuntime();
+    const themeArgs = theme ? ["--theme", theme] : [];
     if (pixelBin && jsRuntime) {
-      const args = [pixelBin, entry, "--", "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+      const args = [
+        pixelBin,
+        entry,
+        "--",
+        "--url",
+        bridgeUrl,
+        ...(transparent ? ["--transparent"] : []),
+        ...themeArgs,
+      ];
       const child = spawn(jsRuntime, args, {
         stdio: [ttyFd ?? "inherit", "inherit", "inherit"],
         env,
@@ -365,7 +385,14 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
     const logPath = path.join(logDir, "rex-markdown-pixel.stderr.log");
     const stderrFd = fs.openSync(logPath, "a");
 
-    const args = [bootstrap, entry, "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+    const args = [
+      bootstrap,
+      entry,
+      "--url",
+      bridgeUrl,
+      ...(transparent ? ["--transparent"] : []),
+      ...themeArgs,
+    ];
     let child;
     try {
       child = spawn(electronBin, args, {
@@ -459,7 +486,7 @@ async function main(): Promise<number> {
   }
 
   try {
-    return await runPixelHost(server.url, parsed.transparent);
+    return await runPixelHost(server.url, parsed.transparent, parsed.theme);
   } finally {
     shutdown();
   }

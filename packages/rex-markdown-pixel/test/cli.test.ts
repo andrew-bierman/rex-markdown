@@ -10,6 +10,7 @@ import {
   parseCliArgs,
   resolvePixelBinPath,
 } from "../src/cli";
+import { buildBridgeUrl, parsePixelAppConfig } from "../src/pixel-config";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rex-markdown-pixel");
 const CACHE_TMP = path.join(os.homedir(), ".cache", "rex-pixel", "tmp");
@@ -30,15 +31,72 @@ describe("rex-markdown-pixel CLI", () => {
     expect(stdinParsed.watch).toBe(false);
     expect(stdinParsed.transparent).toBe(true);
 
-    const serveParsed = parseCliArgs(["serve", "-", "--port", "4123"]);
+    const serveParsed = parseCliArgs(["serve", "-", "--port", "4123", "--theme", "tokyo-night"]);
     expect(serveParsed.command).toBe("serve");
     expect(serveParsed.isStdin).toBe(true);
     expect(serveParsed.port).toBe(4123);
     expect(serveParsed.watch).toBe(false);
+    expect(serveParsed.theme).toBe("tokyo-night");
+
+    const openThemeParsed = parseCliArgs(["open", "README.md", "--theme", "nord"]);
+    expect(openThemeParsed.theme).toBe("nord");
+    expect(() => parseCliArgs(["open", "README.md", "--theme"])).toThrow("--theme");
 
     expect(parseCliArgs(["setup"]).command).toBe("setup");
     expect(parseCliArgs(["--help"]).command).toBe("help");
     expect(parseCliArgs(["--version"]).command).toBe("version");
+  });
+
+  test("parsePixelAppConfig and buildBridgeUrl encode terminalTheme and themePreset", () => {
+    const cfg = parsePixelAppConfig(
+      ["--url", "http://127.0.0.1:4123/?token=abc", "--transparent", "--theme", "tokyo-night"],
+      {},
+    );
+    expect(cfg.bridgeUrl).toBe("http://127.0.0.1:4123/?token=abc");
+    expect(cfg.transparent).toBe(true);
+    expect(cfg.theme).toBe("tokyo-night");
+
+    const envCfg = parsePixelAppConfig([], {
+      REX_MD_URL: "http://127.0.0.1:4123/?token=abc",
+      REX_MD_THEME: "catppuccin-mocha",
+    });
+    expect(envCfg.theme).toBe("catppuccin-mocha");
+
+    const urlStr = buildBridgeUrl(
+      "http://127.0.0.1:4123/?token=abc",
+      {
+        bg: [26, 27, 38, 255],
+        fg: [192, 202, 245, 255],
+        muted: [120, 124, 153, 255],
+        disabled: [86, 95, 137, 255],
+        accent: [122, 162, 247, 255],
+        field: [36, 40, 59, 255],
+        fieldBorder: [59, 66, 97, 255],
+        hover: [41, 46, 66, 255],
+        hoverStrong: [59, 66, 97, 255],
+        hairline: [59, 66, 97, 255],
+        selection: [51, 70, 124, 255],
+        red: [247, 118, 142, 255],
+        green: [158, 206, 106, 255],
+        yellow: [224, 175, 104, 255],
+        magenta: [187, 154, 247, 255],
+        cyan: [125, 207, 255, 255],
+      },
+      "tokyo-night",
+    );
+    const parsed = new URL(urlStr);
+    expect(parsed.searchParams.get("token")).toBe("abc");
+    expect(parsed.searchParams.get("themePreset")).toBe("tokyo-night");
+    const b64 = parsed.searchParams.get("terminalTheme");
+    expect(b64).toBeTruthy();
+    const decoded = JSON.parse(Buffer.from(b64!, "base64url").toString("utf8"));
+    expect(decoded.bg).toBe("#1a1b26");
+    expect(decoded.text).toBe("#c0caf5");
+    expect(decoded.isDark).toBe(true);
+
+    const noColorsUrl = new URL(buildBridgeUrl("http://127.0.0.1:4123/?token=abc", undefined, undefined));
+    expect(noColorsUrl.searchParams.get("terminalTheme")).toBeNull();
+    expect(noColorsUrl.searchParams.get("themePreset")).toBeNull();
   });
 
   test("findPixelPackageDir respects PIXEL_PACKAGE_DIR and XDG_DATA_HOME order", () => {

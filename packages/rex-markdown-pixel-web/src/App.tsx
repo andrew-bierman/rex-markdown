@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { MarkdownViewer } from "./components/MarkdownViewer";
+import { extractAuthToken } from "./lib/doc-helpers";
 import {
-  extractAuthToken,
-  resolveThemeClass,
-  type ThemePreference,
-} from "./lib/doc-helpers";
+  THEME_PRESETS,
+  applyTheme,
+  parseThemeParams,
+  resolveTheme,
+  type ThemePresetId,
+} from "./lib/theme";
 import { cn } from "./lib/utils";
 
 interface DocSnapshot {
@@ -30,7 +32,14 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [sseStatus, setSseStatus] = useState<SseStatus>("connecting");
 
-  const [themePref, setThemePref] = useState<ThemePreference>("system");
+  const [initialThemeParams] = useState(() =>
+    typeof window !== "undefined"
+      ? parseThemeParams(window.location.search)
+      : { terminalTheme: null, themePreset: null },
+  );
+  const [preset, setPreset] = useState<ThemePresetId>(
+    () => initialThemeParams.themePreset ?? "auto",
+  );
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches,
@@ -44,12 +53,15 @@ export function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  const resolvedTheme = resolveThemeClass(themePref, systemDark);
-  const isDark = resolvedTheme === "dark";
+  const resolvedTheme = useMemo(
+    () => resolveTheme(preset, initialThemeParams.terminalTheme, systemDark),
+    [preset, initialThemeParams.terminalTheme, systemDark],
+  );
+  const isDark = resolvedTheme.isDark;
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
-  }, [isDark]);
+    applyTheme(preset, initialThemeParams.terminalTheme, systemDark);
+  }, [preset, initialThemeParams.terminalTheme, systemDark]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("transparent", Boolean(doc?.transparent));
@@ -123,10 +135,6 @@ export function App() {
     };
   }, [token, doc?.watching]);
 
-  const toggleTheme = () => {
-    setThemePref(isDark ? "light" : "dark");
-  };
-
   return (
     <div className="min-h-screen w-full min-w-0 bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-30 flex h-7 w-full items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 text-xs">
@@ -157,14 +165,20 @@ export function App() {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
+        <select
+          value={preset}
+          onChange={(e) => setPreset(e.target.value as ThemePresetId)}
+          aria-label="Theme preset"
+          className="h-5 shrink-0 cursor-pointer rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] outline-none hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
         >
-          {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-        </button>
+          {(Object.keys(THEME_PRESETS) as ThemePresetId[]).map((id) => (
+            <option key={id} value={id}>
+              {id === "auto" && initialThemeParams.terminalTheme
+                ? "Auto (Terminal)"
+                : THEME_PRESETS[id].label}
+            </option>
+          ))}
+        </select>
       </header>
 
       <main className="mx-auto w-full min-w-0 max-w-3xl px-4 py-4 sm:px-6">

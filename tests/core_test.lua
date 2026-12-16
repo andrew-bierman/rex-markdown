@@ -629,6 +629,20 @@ test("resolve_pixel respects transparent=false, auto_reload=false, and custom bi
   eq(r.reload_via, nil)
 end)
 
+test("resolve_pixel forwards cfg.theme and opts.theme via --theme", function()
+  local found = without(ALL)
+  found["rex-markdown-pixel"] = "/opt/bin/rex-markdown-pixel"
+
+  local cfg = M.configure({ renderer = "pixel", theme = "tokyo-night" })
+  local r1 = M.resolve(cfg, probe_from(found), { file = FILE })
+  assert(r1.ok)
+  eq(r1.argv, { "/opt/bin/rex-markdown-pixel", "open", FILE, "--transparent", "--theme", "tokyo-night" })
+
+  local r2 = M.resolve(cfg, probe_from(found), { file = FILE, theme = "nord" })
+  assert(r2.ok)
+  eq(r2.argv, { "/opt/bin/rex-markdown-pixel", "open", FILE, "--transparent", "--theme", "nord" })
+end)
+
 test("renderer=pixel fails without falling back when pixel binary is missing", function()
   local cfg = M.configure({ renderer = "pixel" })
   local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
