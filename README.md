@@ -10,10 +10,40 @@ Agents write plans and notes as Markdown. Reading raw Markdown in an editor, or 
 
 You need:
 
-- Rex (built and tested against `0.1.0-preview.22`).
+- Rex `0.1.0-preview.22` or newer (API revision >= 19; Amber's CLI requires Rex API revision >= 18).
 - At least one renderer. `cat` is always there. [glow](https://github.com/charmbracelet/glow) renders best.
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path. Opening a named file works without it.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
+
+### With Amber (recommended)
+
+Install with [Amber](https://github.com/andrew-bierman/amber):
+
+```sh
+amber install andrew-bierman/rex-markdown
+```
+
+Add `rex-markdown` to your `~/.config/rex/init.lua`:
+
+```lua
+local amber = require("amber")
+amber.setup({
+  {
+    "andrew-bierman/rex-markdown",
+    version = "^0.2.0",
+    -- opts = { renderers = { "glow", "cat" } },
+  },
+})
+```
+
+Then verify and reload:
+
+```sh
+rex config check && rex config reload
+```
+
+<details>
+<summary>Alternative: install.sh or manual install</summary>
 
 One command installs the latest release into `~/.config/rex/plugins/rex-markdown` and prints the `init.lua` lines to add. It never edits `init.lua`:
 
@@ -21,10 +51,9 @@ One command installs the latest release into `~/.config/rex/plugins/rex-markdown
 curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rex-markdown/main/install.sh | bash
 ```
 
-Or, from a clone: `bash install.sh`. Re-running it updates the plugin. Pin a version with `REF=v0.1.0 bash install.sh`; use another Rex config directory with `REX_CONFIG_DIR=...`. The installer is tested against a throwaway directory (`tests/install.sh`); the `curl` one-liner has not been run, because this repository is private for now.
+Or, from a clone: `bash install.sh`. Re-running it updates the plugin. Pin a version with `REF=v0.1.0 bash install.sh`; use another Rex config directory with `REX_CONFIG_DIR=...`.
 
-<details>
-<summary>Manual install</summary>
+For a manual clone:
 
 Install the picker, formatted view, and reload tools with mise:
 
