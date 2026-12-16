@@ -1,0 +1,64 @@
+name: Pixel UI (Bun + PixelGUI)
+
+on:
+  pull_request:
+    paths:
+      - "packages/rex-markdown-pixel/**"
+      - "packages/rex-markdown-pixel-web/**"
+      - "lua/rex-markdown/**"
+      - "tests/core_test.lua"
+      - ".github/workflows/pixel-ui.yml"
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "packages/rex-markdown-pixel/**"
+      - "packages/rex-markdown-pixel-web/**"
+      - "lua/rex-markdown/**"
+      - "tests/core_test.lua"
+      - ".github/workflows/pixel-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pixel-ui:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install LuaJIT for Lua core tests
+        run: brew install luajit
+
+      - name: Build and test rex-markdown-pixel-web
+        working-directory: packages/rex-markdown-pixel-web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun test
+
+      - name: Typecheck, compile, and test rex-markdown-pixel
+        working-directory: packages/rex-markdown-pixel
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun run build
+          bun test
+
+      - name: Run LuaJIT core tests
+        run: luajit tests/core_test.lua
+
+      - name: Upload rex-markdown-pixel-darwin-arm64 binary
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: cp packages/rex-markdown-pixel/dist/rex-markdown-pixel rex-markdown-pixel-darwin-arm64
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: rex-markdown-pixel-darwin-arm64
+          path: rex-markdown-pixel-darwin-arm64
