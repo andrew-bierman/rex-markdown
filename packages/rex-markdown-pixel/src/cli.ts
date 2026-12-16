@@ -316,78 +316,97 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
-  const pixelBin = resolvePixelBinPath(pixelPkgDir);
-  const jsRuntime = findJsRuntime();
-  if (pixelBin && jsRuntime) {
-    const args = [pixelBin, entry, "--", "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
-    const child = spawn(jsRuntime, args, {
-      stdio: "inherit",
-      env,
-    });
-    return new Promise<number>((resolve, reject) => {
-      child.on("error", (err) => reject(err));
-      child.on("close", (code, signal) => {
-        resolve(code ?? (signal ? 128 : 0));
-      });
-    });
-  }
-
-  const electronBin = resolveElectronBinary(pixelPkgDir);
-  const bootstrap = path.join(pixelPkgDir, "dist", "bootstrap.js");
-
-  if (process.stdin.isTTY && !env.PIXEL_TTY) {
+  let ttyFd: number | undefined;
+  if (!process.stdin.isTTY) {
     try {
-      const ttyOut = execFileSync("tty", {
-        stdio: ["inherit", "pipe", "ignore"],
-        encoding: "utf8",
-      }).trim();
-      if (ttyOut.startsWith("/dev/")) {
-        env.PIXEL_TTY = ttyOut;
-      }
+      ttyFd = fs.openSync("/dev/tty", "r+");
     } catch {
-      // ignore if tty command fails
+      // ignore if no controlling tty is available
     }
   }
 
-  const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
-  const logDir = path.join(stateHome, "pixel", "logs");
-  fs.mkdirSync(logDir, { recursive: true });
-  const logPath = path.join(logDir, "rex-markdown-pixel.stderr.log");
-  const stderrFd = fs.openSync(logPath, "a");
-
-  const args = [bootstrap, entry, "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
-  let child;
   try {
-    child = spawn(electronBin, args, {
-      stdio: ["inherit", "inherit", stderrFd],
-      env,
-    });
-  } catch (err) {
-    fs.closeSync(stderrFd);
-    throw err;
-  }
+    const pixelBin = resolvePixelBinPath(pixelPkgDir);
+    const jsRuntime = findJsRuntime();
+    if (pixelBin && jsRuntime) {
+      const args = [pixelBin, entry, "--", "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+      const child = spawn(jsRuntime, args, {
+        stdio: [ttyFd ?? "inherit", "inherit", "inherit"],
+        env,
+      });
+      return await new Promise<number>((resolve, reject) => {
+        child.on("error", (err) => reject(err));
+        child.on("close", (code, signal) => {
+          resolve(code ?? (signal ? 128 : 0));
+        });
+      });
+    }
 
-  return new Promise<number>((resolve, reject) => {
-    let closed = false;
-    const closeFd = () => {
-      if (!closed) {
-        closed = true;
-        try {
-          fs.closeSync(stderrFd);
-        } catch {
-          // ignore
+    const electronBin = resolveElectronBinary(pixelPkgDir);
+    const bootstrap = path.join(pixelPkgDir, "dist", "bootstrap.js");
+
+    if (process.stdin.isTTY && !env.PIXEL_TTY) {
+      try {
+        const ttyOut = execFileSync("tty", {
+          stdio: ["inherit", "pipe", "ignore"],
+          encoding: "utf8",
+        }).trim();
+        if (ttyOut.startsWith("/dev/")) {
+          env.PIXEL_TTY = ttyOut;
         }
+      } catch {
+        // ignore if tty command fails
       }
-    };
-    child.on("error", (err) => {
-      closeFd();
-      reject(err);
+    }
+
+    const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
+    const logDir = path.join(stateHome, "pixel", "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    const logPath = path.join(logDir, "rex-markdown-pixel.stderr.log");
+    const stderrFd = fs.openSync(logPath, "a");
+
+    const args = [bootstrap, entry, "--url", bridgeUrl, ...(transparent ? ["--transparent"] : [])];
+    let child;
+    try {
+      child = spawn(electronBin, args, {
+        stdio: [ttyFd ?? "inherit", "inherit", stderrFd],
+        env,
+      });
+    } catch (err) {
+      fs.closeSync(stderrFd);
+      throw err;
+    }
+
+    return await new Promise<number>((resolve, reject) => {
+      let closed = false;
+      const closeFd = () => {
+        if (!closed) {
+          closed = true;
+          try {
+            fs.closeSync(stderrFd);
+          } catch {
+            // ignore
+          }
+        }
+      };
+      child.on("error", (err) => {
+        closeFd();
+        reject(err);
+      });
+      child.on("close", (code, signal) => {
+        closeFd();
+        resolve(code ?? (signal ? 128 : 0));
+      });
     });
-    child.on("close", (code, signal) => {
-      closeFd();
-      resolve(code ?? (signal ? 128 : 0));
-    });
-  });
+  } finally {
+    if (ttyFd !== undefined) {
+      try {
+        fs.closeSync(ttyFd);
+      } catch {
+        // ignore
+      }
+    }
+  }
 }
 
 async function main(): Promise<number> {
