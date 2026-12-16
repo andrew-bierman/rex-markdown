@@ -571,5 +571,106 @@ test("renderer=bun override forces bun and does not fall back", function()
   eq(miss.skipped[1].name, "bun")
 end)
 
+-- PixelGUI mode & Amber search_dirs -------------------------------------------
+
+test("configure defaults renderer=tui, transparent=true, bin=nil and validates them", function()
+  local cfg = M.configure()
+  eq(cfg.renderer, "tui")
+  eq(cfg.transparent, true)
+  eq(cfg.bin, nil)
+
+  local custom = M.configure({ renderer = "pixel", transparent = false, bin = "~/bin/rxm-pixel" })
+  eq(custom.renderer, "pixel")
+  eq(custom.transparent, false)
+  local home = os.getenv("HOME") or ""
+  eq(custom.bin, home .. "/bin/rxm-pixel")
+
+  eq(M.configure({ renderer = "auto" }).renderer, "auto")
+  raises(function() M.configure({ renderer = "bogus" }) end, "renderer")
+  raises(function() M.configure({ transparent = "yes" }) end, "transparent")
+  raises(function() M.configure({ bin = 123 }) end, "bin")
+end)
+
+test("search_dirs includes Amber and plugin prefix bin directories", function()
+  local dirs = M.search_dirs(M.configure(), "/usr/bin:/bin", "/Users/test", {
+    amber_prefix = "/opt/amber",
+    xdg_data_home = "/Users/test/.xdg",
+    prefix = "/Users/test/.local/share/rex/plugins/rex-markdown",
+  })
+  local has = {}
+  for _, d in ipairs(dirs) do has[d] = true end
+  assert(has["/opt/amber/bin"], "missing AMBER_PREFIX/bin")
+  assert(has["/Users/test/.xdg/rex/plugins/.amber/bin"], "missing XDG_DATA_HOME/rex/plugins/.amber/bin")
+  assert(has["/Users/test/.local/share/rex/plugins/.amber/bin"], "missing HOME/.local/share/rex/plugins/.amber/bin")
+  assert(has["/Users/test/.local/share/rex/plugins/rex-markdown/bin"], "missing ctx.prefix/bin")
+end)
+
+test("resolve_pixel builds open argv with --transparent and sse reload", function()
+  local cfg = M.configure({ renderer = "pixel" })
+  local found = without(ALL)
+  found["rex-markdown-pixel"] = "/opt/bin/rex-markdown-pixel"
+  local r = M.resolve(cfg, probe_from(found), { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "pixel")
+  eq(r.path, "/opt/bin/rex-markdown-pixel")
+  eq(r.argv, { "/opt/bin/rex-markdown-pixel", "open", FILE, "--transparent" })
+  eq(r.reload, true)
+  eq(r.reload_via, "sse")
+  eq(#r.skipped, 0)
+end)
+
+test("resolve_pixel respects transparent=false, auto_reload=false, and custom bin", function()
+  local cfg = M.configure({ renderer = "pixel", transparent = false, auto_reload = false, bin = "/custom/rxm-px" })
+  local r = M.resolve(cfg, probe_from({ ["/custom/rxm-px"] = "/custom/rxm-px" }), { file = FILE })
+  assert(r.ok)
+  eq(r.adapter, "pixel")
+  eq(r.argv, { "/custom/rxm-px", "open", FILE, "--no-watch" })
+  eq(r.reload, false)
+  eq(r.reload_via, nil)
+end)
+
+test("renderer=pixel fails without falling back when pixel binary is missing", function()
+  local cfg = M.configure({ renderer = "pixel" })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  assert(not r.ok)
+  eq(#r.skipped, 1)
+  eq(r.skipped[1].name, "pixel")
+end)
+
+test("renderer=auto prefers pixel when available and falls back to TUI chain when missing", function()
+  local cfg = M.configure({ renderer = "auto" })
+  local with_pixel = without(ALL)
+  with_pixel["rex-markdown-pixel"] = "/opt/bin/rex-markdown-pixel"
+  local r1 = M.resolve(cfg, probe_from(with_pixel), { file = FILE })
+  assert(r1.ok)
+  eq(r1.adapter, "pixel")
+
+  local r2 = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  assert(r2.ok)
+  eq(r2.adapter, "bun")
+  eq(#r2.skipped, 1)
+  eq(r2.skipped[1].name, "pixel")
+end)
+
+test("per-action renderer=pixel, auto, tui overrides work as expected", function()
+  local cfg = M.configure({ renderer = "tui", auto_reload = false })
+  local with_pixel = without(ALL)
+  with_pixel["rex-markdown-pixel"] = "/opt/bin/rex-markdown-pixel"
+
+  local r_pixel = M.resolve(cfg, probe_from(with_pixel), { file = FILE, only = "pixel" })
+  assert(r_pixel.ok)
+  eq(r_pixel.adapter, "pixel")
+  eq(r_pixel.argv, { "/opt/bin/rex-markdown-pixel", "open", FILE, "--transparent", "--no-watch" })
+
+  local r_auto = M.resolve(cfg, probe_from(ALL), { file = FILE, only = "auto" })
+  assert(r_auto.ok)
+  eq(r_auto.adapter, "bun")
+  eq(r_auto.skipped[1].name, "pixel")
+
+  local r_tui = M.resolve(M.configure({ renderer = "pixel", auto_reload = false }), probe_from(with_pixel), { file = FILE, only = "tui" })
+  assert(r_tui.ok)
+  eq(r_tui.adapter, "bun")
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)

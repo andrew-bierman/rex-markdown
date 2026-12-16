@@ -87,15 +87,16 @@ M.clipboard_tools = {
 
 M.PASTE_MAX_FILES = 20
 
--- Every adapter name, for validation and error messages.
+-- Every mode and adapter name, for validation and error messages.
 M.all_renderers = { "rdxt", "mddog", "bun", "mdfried", "glow", "mdcat", "bat", "cat" }
+M.all_modes = { "tui", "pixel", "auto" }
 
 -- Default chain: renderers that were run against a real Rex server first. rdxt and mddog were never
 -- run here, so they are opt-in: list them in `renderers` or force one with renderer=NAME.
 M.default_renderers = { "bun", "glow", "mdfried", "mdcat", "bat", "cat" }
 
 local function valid_names()
-  return table.concat(M.all_renderers, ", ")
+  return table.concat(M.all_renderers, ", ") .. ", tui, pixel, auto"
 end
 
 -- Expand `~` and `~/...` using HOME. `~user` is not supported and is returned unchanged.
@@ -138,16 +139,22 @@ function M.configure(user)
   if type(user) ~= "table" then
     error("rex-markdown: setup expects a table, got " .. type(user), 0)
   end
-  local known = { renderers = true, width = true, theme = true, auto_reload = true, glob = true,
-                  root = true, path_search = true }
+  local known = {
+    renderers = true, width = true, theme = true, auto_reload = true, glob = true,
+    root = true, path_search = true, renderer = true, transparent = true, bin = true,
+  }
   for key in pairs(user) do
     if not known[key] then
-      error("rex-markdown: unknown setting `" .. tostring(key) .. "`. Known: auto_reload, glob, path_search, renderers, root, theme, width", 0)
+      error("rex-markdown: unknown setting `" .. tostring(key)
+        .. "`. Known: auto_reload, bin, glob, path_search, renderer, renderers, root, theme, transparent, width", 0)
     end
   end
 
   local cfg = {
     renderers = copy_list(M.default_renderers),
+    renderer = "tui",
+    transparent = true,
+    bin = nil,
     width = nil,
     theme = nil,
     auto_reload = true,
@@ -193,6 +200,22 @@ function M.configure(user)
       error("rex-markdown: setting `root` must be an absolute path or start with `~`, got `" .. user.root .. "`", 0)
     end
     cfg.root = root
+  end
+  if user.renderer ~= nil then
+    require_type("renderer", user.renderer, "string")
+    if user.renderer ~= "tui" and user.renderer ~= "pixel" and user.renderer ~= "auto" then
+      error("rex-markdown: setting `renderer` must be `tui`, `pixel`, or `auto`, got `" .. user.renderer .. "`", 0)
+    end
+    cfg.renderer = user.renderer
+  end
+  if user.transparent ~= nil then
+    require_type("transparent", user.transparent, "boolean")
+    cfg.transparent = user.transparent
+  end
+  if user.bin ~= nil then
+    require_type("bin", user.bin, "string")
+    local home = os.getenv("HOME") or ""
+    cfg.bin = M.expand_home(user.bin, home)
   end
   if user.path_search ~= nil then
     require_type("path_search", user.path_search, "table")
@@ -292,27 +315,76 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
   return { ok = true, adapter = name, path = path, argv = argv, reload = reload, reload_via = via, reload_note = note }
 end
 
+-- Resolve the PixelGUI renderer binary (`rex-markdown-pixel` or `cfg.bin`).
+function M.resolve_pixel(cfg, probe, opts)
+  local auto_reload = cfg.auto_reload
+  if opts.auto_reload ~= nil then auto_reload = opts.auto_reload end
+
+  local bin = (cfg and cfg.bin) or "rex-markdown-pixel"
+  local path, reason = probe({ binary = bin, probe_args = { "--version" } })
+  if not path then
+    return {
+      ok = false,
+      skipped = { { name = "pixel", reason = reason or ("`" .. bin .. "` not found") } },
+    }
+  end
+
+  local argv = { path, "open", opts.file }
+  if cfg.transparent then
+    argv[#argv + 1] = "--transparent"
+  end
+  if not auto_reload then
+    argv[#argv + 1] = "--no-watch"
+  end
+
+  return {
+    ok = true,
+    adapter = "pixel",
+    path = path,
+    argv = argv,
+    reload = auto_reload,
+    reload_via = auto_reload and "sse" or nil,
+    skipped = {},
+  }
+end
+
 -- Choose a renderer.
 --   cfg    result of M.configure
 --   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
---   opts   file (absolute path), has_font_family (bool), only (renderer name to force),
+--   opts   file (absolute path), has_font_family (bool), only (renderer name or mode to force),
 --          auto_reload (optional bool override), resolve_watch_path (optional function(file)
 --          returning the absolute watch path or nil)
 -- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
 -- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
 function M.resolve(cfg, probe, opts)
+  local mode = cfg.renderer or "tui"
   local chain = cfg.renderers
+  local force_adapter = false
+
   if opts.only ~= nil then
-    if M.adapters[opts.only] == nil then
+    if opts.only == "pixel" or opts.only == "auto" or opts.only == "tui" then
+      mode = opts.only
+    elseif M.adapters[opts.only] ~= nil then
+      mode = "tui"
+      chain = { opts.only }
+      force_adapter = true
+    else
       error("rex-markdown: unknown renderer `" .. tostring(opts.only) .. "`. Valid: " .. valid_names(), 0)
     end
-    chain = { opts.only }
+  end
+
+  local skipped = {}
+  if not force_adapter and (mode == "pixel" or mode == "auto") then
+    local px = M.resolve_pixel(cfg, probe, opts)
+    if px.ok or mode == "pixel" then
+      return px
+    end
+    append(skipped, px.skipped)
   end
 
   local auto_reload = cfg.auto_reload
   if opts.auto_reload ~= nil then auto_reload = opts.auto_reload end
 
-  local skipped = {}
   for _, name in ipairs(chain) do
     local adapter = M.adapters[name]
     local path, reason
@@ -458,6 +530,7 @@ local PICK_LIMIT = 2000 -- Custom UI, "Asking for a Choice": a pick takes at mos
 
 local config = M.configure()
 local last_file = nil
+local setup_prefix = nil
 
 local function home()
   return os.getenv("HOME") or ""
@@ -506,16 +579,24 @@ local function read_first_line(path)
   return line
 end
 
-function M.search_dirs(cfg, env_path, home_dir)
+function M.search_dirs(cfg, env_path, home_dir, env_opts)
   local dirs, seen = {}, {}
   local h = home_dir ~= nil and home_dir or home()
+  local opts = env_opts or {}
+  local amber_prefix = opts.amber_prefix ~= nil and opts.amber_prefix or os.getenv("AMBER_PREFIX")
+  local xdg_data_home = opts.xdg_data_home ~= nil and opts.xdg_data_home or os.getenv("XDG_DATA_HOME")
+  local prefix = opts.prefix ~= nil and opts.prefix or setup_prefix
   local function add(dir)
-    if dir ~= "" and not seen[dir] then
+    if dir ~= nil and dir ~= "" and not seen[dir] then
       seen[dir] = true
       dirs[#dirs + 1] = dir
     end
   end
   for _, d in ipairs((cfg and cfg.path_search) or {}) do add(d) end
+  if amber_prefix and amber_prefix ~= "" then add(amber_prefix .. "/bin") end
+  if xdg_data_home and xdg_data_home ~= "" then add(xdg_data_home .. "/rex/plugins/.amber/bin") end
+  if h ~= "" then add(h .. "/.local/share/rex/plugins/.amber/bin") end
+  if prefix and prefix ~= "" then add(prefix .. "/bin") end
   -- mise, Homebrew (Apple Silicon) and user-local installs are not on a launchd server's minimal PATH.
   add(h .. "/.local/share/mise/shims")
   add(h .. "/.local/bin")
@@ -539,8 +620,15 @@ local function make_probe(cfg)
     local hit = cache[adapter.binary]
     if hit == nil then
       hit = {}
-      for _, dir in ipairs(dirs) do
-        local candidate = dir .. "/" .. adapter.binary
+      local candidates = {}
+      if adapter.binary:sub(1, 1) == "/" then
+        candidates[1] = adapter.binary
+      else
+        for i, dir in ipairs(dirs) do
+          candidates[i] = dir .. "/" .. adapter.binary
+        end
+      end
+      for _, candidate in ipairs(candidates) do
         -- Regular file with the executable bit (`test -f` follows symlinks, so shims count).
         local r0 = rex.exec({ "test", "-f", candidate, "-a", "-x", candidate }, { timeout = 5 })
         if r0 ~= nil and r0.ok then
@@ -907,7 +995,8 @@ local function register()
 end
 
 -- Apply settings and register the actions. Call once from your init.lua: require("rex-markdown").setup{}
-function M.setup(user, _ctx)
+function M.setup(user, ctx)
+  setup_prefix = (type(ctx) == "table" and type(ctx.prefix) == "string" and ctx.prefix ~= "") and ctx.prefix or nil
   config = M.configure(user)
   register()
   return M
