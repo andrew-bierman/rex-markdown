@@ -771,7 +771,10 @@ local function open_file(ctx, file, only, opts)
   return out
 end
 
+local registered = false
+
 local function register()
+  if registered then return end
   -- Custom Actions, "Defining an Action" and "Arguments". Action names allow lowercase letters,
   -- digits and underscores; `args` makes `rex do md_open path=...` validate its arguments.
   rex.action{
@@ -886,10 +889,12 @@ local function register()
       return out
     end,
   }
+
+  registered = true
 end
 
 -- Apply settings and register the actions. Call once from your init.lua: require("rex-markdown").setup{}
-function M.setup(user)
+function M.setup(user, _ctx)
   config = M.configure(user)
   register()
   return M
