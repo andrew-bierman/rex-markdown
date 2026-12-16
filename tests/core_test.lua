@@ -483,6 +483,13 @@ test("read_clipboard reports a clear reason when no clipboard tool is available"
   assert(reason:find("pbpaste", 1, true) and reason:find("wl-paste", 1, true), tostring(reason))
 end)
 
+test("clipboard_exec_argv wraps pbpaste with LC_CTYPE=UTF-8 when /usr/bin/env is available", function()
+  eq(M.clipboard_exec_argv({ "/usr/bin/pbpaste" }, true), { "/usr/bin/env", "LC_CTYPE=UTF-8", "/usr/bin/pbpaste" })
+  eq(M.clipboard_exec_argv({ "/tmp/stub/pbpaste" }, true), { "/usr/bin/env", "LC_CTYPE=UTF-8", "/tmp/stub/pbpaste" })
+  eq(M.clipboard_exec_argv({ "/usr/bin/pbpaste" }, false), { "/usr/bin/pbpaste" })
+  eq(M.clipboard_exec_argv({ "/usr/bin/wl-paste", "--no-newline" }, true), { "/usr/bin/wl-paste", "--no-newline" })
+end)
+
 test("files_to_prune orders same-second paste before suffixed pastes", function()
   local names = {
     "paste-20261210-040000-02.md",

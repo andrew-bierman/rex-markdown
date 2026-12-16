@@ -249,12 +249,16 @@ else
   bad "md_reopen after md_paste" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi
 
-# 6. md_paste clipboard read (deterministic stub pbpaste in path_search)
+# 6. md_paste clipboard read (deterministic stub pbpaste in path_search, verifying LC_CTYPE=UTF-8)
 CLIP_STUBS="$SCRATCH/clip-stubs"
 mkdir -p "$CLIP_STUBS"
 cat > "$CLIP_STUBS/pbpaste" <<'SH'
 #!/bin/sh
-printf '# From Stub Clipboard\n\nclipboard body\n'
+if [ "${LC_CTYPE:-}" != "UTF-8" ]; then
+  printf '# From Stub Clipboard\n\nmissing LC_CTYPE\n'
+  exit 0
+fi
+printf '# From Stub Clipboard — 🚀\n\nclipboard body\n'
 SH
 chmod +x "$CLIP_STUBS/pbpaste"
 
@@ -268,11 +272,11 @@ before_blocks=$(rex block ls -s "$SESSION" -q | wc -l)
 if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT_CLIP" --action md_paste 2>"$SCRATCH/err.log") &&
    clip_path=$(echo "$out" | jq -er '.path') &&
    [[ "$clip_path" == "$PASTE_DIR"/paste-*.md ]] &&
-   grep -qF "# From Stub Clipboard" "$clip_path" &&
+   grep -qF "# From Stub Clipboard — 🚀" "$clip_path" &&
    [[ "$(echo "$out" | jq -r '.source')" == "clipboard:pbpaste" ]] &&
    [[ "$(echo "$out" | jq -r '.reload')" == "false" ]] &&
    [[ "$(rex block ls -s "$SESSION" -q | wc -l)" -eq $((before_blocks + 1)) ]]; then
-  ok "md_paste read clipboard via pbpaste and opened split without watchexec"
+  ok "md_paste read UTF-8 clipboard via pbpaste with LC_CTYPE=UTF-8 and opened split without watchexec"
 else
   bad "md_paste clipboard read" "$out $(cat "$SCRATCH/err.log" 2>/dev/null)"
 fi
@@ -336,7 +340,7 @@ else
   bad "md_paste multiline/backticks/quotes" "$out cap=[$(rex block capture -s "$SESSION" -b "${ml_blk:-}" --trim 2>&1)]"
 fi
 
-LARGE_MD=$(python3 -c 'print("# Large Paste\n\n" + ("line of markdown content\n" * 500) + "LARGE_END_MARKER\n")')
+LARGE_MD=$(awk 'BEGIN { printf "# Large Paste\n\n"; for (i = 0; i < 500; i++) printf "line of markdown content\n"; printf "LARGE_END_MARKER\n" }')
 if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_paste "text=$LARGE_MD" "renderer=cat" 2>"$SCRATCH/err.log") &&
    lg_path=$(echo "$out" | jq -er '.path') &&
    grep -qF "LARGE_END_MARKER" "$lg_path"; then
