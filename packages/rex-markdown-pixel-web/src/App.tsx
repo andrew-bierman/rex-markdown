@@ -2,11 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { MarkdownViewer } from "./components/MarkdownViewer";
 import { extractAuthToken } from "./lib/doc-helpers";
 import {
-  THEME_PRESETS,
   applyTheme,
   parseThemeParams,
   resolveTheme,
-  type ThemePresetId,
 } from "./lib/theme";
 import { cn } from "./lib/utils";
 
@@ -37,9 +35,7 @@ export function App() {
       ? parseThemeParams(window.location.search)
       : { terminalTheme: null, themePreset: null },
   );
-  const [preset, setPreset] = useState<ThemePresetId>(
-    () => initialThemeParams.themePreset ?? "auto",
-  );
+  const preset = initialThemeParams.themePreset ?? "auto";
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches,
@@ -164,21 +160,6 @@ export function App() {
             </span>
           )}
         </div>
-
-        <select
-          value={preset}
-          onChange={(e) => setPreset(e.target.value as ThemePresetId)}
-          aria-label="Theme preset"
-          className="h-5 shrink-0 cursor-pointer rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] outline-none hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
-        >
-          {(Object.keys(THEME_PRESETS) as ThemePresetId[]).map((id) => (
-            <option key={id} value={id}>
-              {id === "auto" && initialThemeParams.terminalTheme
-                ? "Auto (Terminal)"
-                : THEME_PRESETS[id].label}
-            </option>
-          ))}
-        </select>
       </header>
 
       <main className="mx-auto w-full min-w-0 max-w-3xl px-4 py-4 sm:px-6">
