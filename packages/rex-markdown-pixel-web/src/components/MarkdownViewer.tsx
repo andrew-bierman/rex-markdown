@@ -27,7 +27,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = React.memo(
               src={resolved}
               alt={alt ?? ""}
               loading="lazy"
-              className="rounded-xl border border-glass-border shadow-glass-1"
+              className="rounded-[6px] border border-[var(--border)]"
             />
           );
         },

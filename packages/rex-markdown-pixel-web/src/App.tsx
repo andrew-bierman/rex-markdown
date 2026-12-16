@@ -1,13 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
-import { FileText, Moon, RefreshCw, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Moon, Sun } from "lucide-react";
 import { MarkdownViewer } from "./components/MarkdownViewer";
 import {
   extractAuthToken,
-  formatFileMeta,
   resolveThemeClass,
   type ThemePreference,
 } from "./lib/doc-helpers";
-import { glassVariants } from "./lib/glass-variants";
 import { cn } from "./lib/utils";
 
 interface DocSnapshot {
@@ -31,8 +29,6 @@ export function App() {
   const [doc, setDoc] = useState<DocSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sseStatus, setSseStatus] = useState<SseStatus>("connecting");
-  const [justReloaded, setJustReloaded] = useState(false);
-  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [themePref, setThemePref] = useState<ThemePreference>("system");
   const [systemDark, setSystemDark] = useState<boolean>(() =>
@@ -52,13 +48,11 @@ export function App() {
   const isDark = resolvedTheme === "dark";
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("dark", isDark);
+    document.documentElement.classList.toggle("dark", isDark);
   }, [isDark]);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("transparent", Boolean(doc?.transparent));
+    document.documentElement.classList.toggle("transparent", Boolean(doc?.transparent));
   }, [doc?.transparent]);
 
   useEffect(() => {
@@ -113,14 +107,7 @@ export function App() {
     es.onmessage = (event) => {
       try {
         const next = JSON.parse(event.data) as DocSnapshot;
-        setDoc((prev) => {
-          if (prev && next.revision > prev.revision) {
-            setJustReloaded(true);
-            if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-            reloadTimerRef.current = setTimeout(() => setJustReloaded(false), 1600);
-          }
-          return next;
-        });
+        setDoc(next);
         setSseStatus(next.watching === false ? "static" : "live");
       } catch {
         // Ignore malformed event payloads
@@ -133,7 +120,6 @@ export function App() {
 
     return () => {
       es.close();
-      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
     };
   }, [token, doc?.watching]);
 
@@ -142,103 +128,58 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen px-4 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto flex max-w-4xl flex-col gap-4">
-        <header
-          className={cn(
-            glassVariants({ variant: "liquid", elevation: "raised" }),
-            "rxm-glass-surface sticky top-3 z-30 flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5",
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fill text-primary">
-              <FileText className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate text-sm font-semibold text-glass-label">
-                  {doc?.filename ?? "rex-markdown"}
-                </h1>
-                {doc?.isStdin && (
-                  <span className="rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium text-glass-label-secondary">
-                    stdin
-                  </span>
-                )}
-              </div>
-              {doc && (
-                <p className="truncate text-xs text-glass-label-tertiary">
-                  {formatFileMeta(doc.sizeBytes, doc.mtimeMs)}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {justReloaded && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-fill px-2.5 py-1 text-xs font-medium text-primary-ink animate-in fade-in">
-                <RefreshCw className="h-3 w-3" />
-                Reloaded
-              </span>
+    <div className="min-h-screen w-full min-w-0 bg-[var(--bg)] text-[var(--text)]">
+      <header className="sticky top-0 z-30 flex h-7 w-full items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              sseStatus === "live" && "bg-emerald-500",
+              (sseStatus === "connecting" || sseStatus === "reconnecting") &&
+                "bg-amber-400 animate-pulse",
+              sseStatus === "static" && "bg-zinc-400",
             )}
-
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full bg-fill-subtle px-2.5 py-1 text-xs text-glass-label-secondary"
-              title={
-                sseStatus === "live"
-                  ? "Watching file for changes"
-                  : sseStatus === "static"
-                    ? "Live reload disabled"
-                    : "Reconnecting to live reload"
-              }
-            >
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  sseStatus === "live" && "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]",
-                  sseStatus === "connecting" && "bg-amber-400 animate-pulse",
-                  sseStatus === "reconnecting" && "bg-amber-500 animate-pulse",
-                  sseStatus === "static" && "bg-zinc-400",
-                )}
-              />
-              <span>
-                {sseStatus === "live"
-                  ? "Live"
-                  : sseStatus === "static"
-                    ? "Static"
-                    : "Syncing"}
-              </span>
+            title={
+              sseStatus === "live"
+                ? "Watching file for changes"
+                : sseStatus === "static"
+                  ? "Live reload disabled"
+                  : "Reconnecting to live reload"
+            }
+          />
+          <span className="truncate font-mono text-[11px] font-medium text-[var(--text)]">
+            {doc?.filename ?? "rex-markdown"}
+          </span>
+          {doc?.isStdin && (
+            <span className="shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1 text-[10px] text-[var(--text-muted)]">
+              stdin
             </span>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-fill-subtle text-glass-label transition hover:bg-fill-strong"
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-          </div>
-        </header>
-
-        <main
-          className={cn(
-            glassVariants({ variant: "material", intensity: "regular" }),
-            "rxm-glass-surface rounded-3xl p-6 sm:p-8",
           )}
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
         >
-          {error ? (
-            <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive-ink">
-              {error}
-            </div>
-          ) : doc === null ? (
-            <div className="py-12 text-center text-sm text-glass-label-secondary">
-              Loading document…
-            </div>
-          ) : (
-            <MarkdownViewer content={doc.content} token={token} isDark={isDark} />
-          )}
-        </main>
-      </div>
+          {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+        </button>
+      </header>
+
+      <main className="mx-auto w-full min-w-0 max-w-3xl px-4 py-4 sm:px-6">
+        {error ? (
+          <div className="rounded-[6px] border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500">
+            {error}
+          </div>
+        ) : doc === null ? (
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+            Loading…
+          </div>
+        ) : (
+          <MarkdownViewer content={doc.content} token={token} isDark={isDark} />
+        )}
+      </main>
     </div>
   );
 }

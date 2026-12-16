@@ -142,11 +142,12 @@ function M.configure(user)
   local known = {
     renderers = true, width = true, theme = true, auto_reload = true, glob = true,
     root = true, path_search = true, renderer = true, transparent = true, bin = true,
+    placement = true, panel_bounds = true,
   }
   for key in pairs(user) do
     if not known[key] then
       error("rex-markdown: unknown setting `" .. tostring(key)
-        .. "`. Known: auto_reload, bin, glob, path_search, renderer, renderers, root, theme, transparent, width", 0)
+        .. "`. Known: auto_reload, bin, glob, panel_bounds, path_search, placement, renderer, renderers, root, theme, transparent, width", 0)
     end
   end
 
@@ -155,6 +156,8 @@ function M.configure(user)
     renderer = "tui",
     transparent = true,
     bin = nil,
+    placement = "auto",
+    panel_bounds = { 0.1, 0.06, 0.8, 0.88 },
     width = nil,
     theme = nil,
     auto_reload = true,
@@ -216,6 +219,29 @@ function M.configure(user)
     require_type("bin", user.bin, "string")
     local home = os.getenv("HOME") or ""
     cfg.bin = M.expand_home(user.bin, home)
+  end
+  if user.placement ~= nil then
+    require_type("placement", user.placement, "string")
+    if user.placement ~= "auto" and user.placement ~= "panel" and user.placement ~= "split" then
+      error("rex-markdown: setting `placement` must be `auto`, `panel`, or `split`, got `" .. user.placement .. "`", 0)
+    end
+    cfg.placement = user.placement
+  end
+  if user.panel_bounds ~= nil then
+    require_type("panel_bounds", user.panel_bounds, "table")
+    if #user.panel_bounds ~= 4 then
+      error("rex-markdown: setting `panel_bounds` must be a 4-number array { x, y, w, h }", 0)
+    end
+    for i = 1, 4 do
+      if type(user.panel_bounds[i]) ~= "number" then
+        error("rex-markdown: setting `panel_bounds[" .. i .. "]` must be a number, got " .. type(user.panel_bounds[i]), 0)
+      end
+    end
+    local x, y, w, h = user.panel_bounds[1], user.panel_bounds[2], user.panel_bounds[3], user.panel_bounds[4]
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1 or y + h > 1 then
+      error("rex-markdown: setting `panel_bounds` must satisfy x >= 0, y >= 0, w > 0, h > 0, x + w <= 1, y + h <= 1", 0)
+    end
+    cfg.panel_bounds = copy_list(user.panel_bounds)
   end
   if user.path_search ~= nil then
     require_type("path_search", user.path_search, "table")
@@ -346,6 +372,20 @@ function M.resolve_pixel(cfg, probe, opts)
     reload_via = auto_reload and "sse" or nil,
     skipped = {},
   }
+end
+
+-- Resolve whether to open in a floating panel ("panel") or a split ("split").
+function M.resolve_placement(cfg, adapter, override)
+  if override ~= nil then
+    if type(override) ~= "string" or (override ~= "auto" and override ~= "panel" and override ~= "split") then
+      error("rex-markdown: `placement` must be `auto`, `panel`, or `split`, got `" .. tostring(override) .. "`", 0)
+    end
+  end
+  local effective = override ~= nil and override or (cfg and cfg.placement) or "auto"
+  if effective == "panel" or (effective == "auto" and adapter == "pixel") then
+    return "panel"
+  end
+  return "split"
 end
 
 -- Choose a renderer.
@@ -845,18 +885,33 @@ local function open_file(ctx, file, only, opts)
   })
   if not result.ok then error(M.format_failure(result, file), 0) end
 
-  -- Lua reference, rex.session.new_split and rex.layout.block; Lua Scripts, "Example: Run Tests in a
-  -- Split". `shell = "none"` starts `command` directly, so every path is absolute. `exit.on_completion
-  -- = false` keeps the output after a one-shot renderer exits. `focus = false` leaves the invoking
-  -- pane focused. A nil anchor_id splits the focused block.
-  local split, err = rex.session.new_split{
-    anchor_id = ctx.block_id, direction = "horizontal", side = "after", ratio = 0.5, focus = false,
-    layout = rex.layout.block{
-      flavor = SHELL, label = "md",
-      options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
-    },
-  }
-  if err ~= nil then error("rex-markdown: could not open a split: " .. tostring(err), 0) end
+  local placement = M.resolve_placement(config, result.adapter, opts and opts.placement)
+  local opened, err
+  if placement == "panel" then
+    opened, err = rex.session.new_layer{
+      session_id = ctx.session_id,
+      bounds = config.panel_bounds,
+      focus = true,
+      layout = rex.layout.block{
+        flavor = SHELL, label = "md",
+        options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
+      },
+    }
+    if err ~= nil then error("rex-markdown: could not open a panel: " .. tostring(err), 0) end
+  else
+    -- Lua reference, rex.session.new_split and rex.layout.block; Lua Scripts, "Example: Run Tests in a
+    -- Split". `shell = "none"` starts `command` directly, so every path is absolute. `exit.on_completion
+    -- = false` keeps the output after a one-shot renderer exits. `focus = false` leaves the invoking
+    -- pane focused. A nil anchor_id splits the focused block.
+    opened, err = rex.session.new_split{
+      anchor_id = ctx.block_id, direction = "horizontal", side = "after", ratio = 0.5, focus = false,
+      layout = rex.layout.block{
+        flavor = SHELL, label = "md",
+        options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
+      },
+    }
+    if err ~= nil then error("rex-markdown: could not open a split: " .. tostring(err), 0) end
+  end
 
   remember(file)
   local notice = M.format_notice(result, file)
@@ -865,7 +920,7 @@ local function open_file(ctx, file, only, opts)
   end
   rex.log("info", notice) -- Lua reference, rex.log
   local out = {
-    block_id = split.block_ids and split.block_ids[1], path = file, renderer = result.adapter,
+    block_id = opened and opened.block_ids and opened.block_ids[1], path = file, renderer = result.adapter,
     reload = result.reload, notice = notice,
   }
   if #result.skipped > 0 then out.skipped = describe_skipped(result.skipped) end
@@ -882,7 +937,7 @@ local function register()
     name = "md_open", title = "Markdown: Open File…", category = "Markdown",
     description = "Open a Markdown file in a split beside this pane. With path=FILE it opens that file; without one it shows a picker.",
     keywords = "markdown md read view preview plan docs",
-    args = { path = "string?", renderer = "string?" },
+    args = { path = "string?", renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
       local file
@@ -892,7 +947,7 @@ local function register()
         file = pick_file(ctx)
         if file == nil then return end
       end
-      return open_file(ctx, file, args.renderer)
+      return open_file(ctx, file, args.renderer, { placement = args.placement })
     end,
   }
 
@@ -900,12 +955,12 @@ local function register()
     name = "md_pick", title = "Markdown: Pick File…", category = "Markdown",
     description = "Choose one of this repository's Markdown files and open it in a split.",
     keywords = "markdown md read view preview plan docs picker",
-    args = { renderer = "string?" },
+    args = { renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
       local file = pick_file(ctx)
       if file == nil then return end
-      return open_file(ctx, file, args.renderer)
+      return open_file(ctx, file, args.renderer, { placement = args.placement })
     end,
   }
 
@@ -913,12 +968,12 @@ local function register()
     name = "md_reopen", title = "Markdown: Reopen Last File", category = "Markdown",
     description = "Open the most recently opened Markdown file again.",
     keywords = "markdown md again last recent",
-    args = { renderer = "string?" },
+    args = { renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
       local file = read_last()
       if not file then error("rex-markdown: no previous file. Run md_open or md_pick first.", 0) end
-      return open_file(ctx, file, args.renderer)
+      return open_file(ctx, file, args.renderer, { placement = args.placement })
     end,
   }
 
@@ -926,7 +981,7 @@ local function register()
     name = "md_paste", title = "Markdown: Render Clipboard / Pasted Markdown", category = "Markdown",
     description = "Render Markdown from text=, the system clipboard, or an input prompt in a split.",
     keywords = "markdown md paste clipboard render preview snippet",
-    args = { text = "string?", renderer = "string?", prompt = "boolean?" },
+    args = { text = "string?", renderer = "string?", prompt = "boolean?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
       local text, source
@@ -985,7 +1040,7 @@ local function register()
       end
 
       local file = write_paste(text)
-      local out = open_file(ctx, file, args.renderer, { auto_reload = false })
+      local out = open_file(ctx, file, args.renderer, { auto_reload = false, placement = args.placement })
       out.source = source
       return out
     end,

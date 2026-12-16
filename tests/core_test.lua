@@ -672,5 +672,54 @@ test("per-action renderer=pixel, auto, tui overrides work as expected", function
   eq(r_tui.adapter, "bun")
 end)
 
+-- Placement & panel_bounds -----------------------------------------------------
+
+test("configure defaults placement=auto, panel_bounds={0.1,0.06,0.8,0.88} and validates them", function()
+  local cfg = M.configure()
+  eq(cfg.placement, "auto")
+  eq(cfg.panel_bounds, { 0.1, 0.06, 0.8, 0.88 })
+
+  eq(M.configure({ placement = "panel" }).placement, "panel")
+  eq(M.configure({ placement = "split" }).placement, "split")
+  eq(M.configure({ panel_bounds = { 0, 0, 1, 1 } }).panel_bounds, { 0, 0, 1, 1 })
+
+  raises(function() M.configure({ placement = "floating" }) end, "placement")
+  raises(function() M.configure({ placement = 123 }) end, "placement")
+  raises(function() M.configure({ panel_bounds = "0,0,1,1" }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, "0.5", 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { -0.1, 0.1, 0.5, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, -0.1, 0.5, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.5, 0.1, 0.6, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.5, 0.5, 0.6 } }) end, "panel_bounds")
+end)
+
+test("resolve_placement chooses panel or split from config, adapter, and override", function()
+  local auto_cfg = M.configure({ placement = "auto" })
+  eq(M.resolve_placement(auto_cfg, "pixel"), "panel")
+  eq(M.resolve_placement(auto_cfg, "glow"), "split")
+  eq(M.resolve_placement(auto_cfg, "bun"), "split")
+
+  local panel_cfg = M.configure({ placement = "panel" })
+  eq(M.resolve_placement(panel_cfg, "glow"), "panel")
+  eq(M.resolve_placement(panel_cfg, "pixel"), "panel")
+
+  local split_cfg = M.configure({ placement = "split" })
+  eq(M.resolve_placement(split_cfg, "pixel"), "split")
+  eq(M.resolve_placement(split_cfg, "glow"), "split")
+
+  -- Per-action override takes precedence
+  eq(M.resolve_placement(split_cfg, "pixel", "panel"), "panel")
+  eq(M.resolve_placement(split_cfg, "pixel", "auto"), "panel")
+  eq(M.resolve_placement(split_cfg, "glow", "auto"), "split")
+  eq(M.resolve_placement(panel_cfg, "pixel", "split"), "split")
+
+  -- Invalid override raises
+  raises(function() M.resolve_placement(auto_cfg, "pixel", "bogus") end, "placement")
+  raises(function() M.resolve_placement(auto_cfg, "pixel", 42) end, "placement")
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)
