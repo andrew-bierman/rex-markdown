@@ -410,6 +410,17 @@ function M.files_to_prune(names, max_files)
   return drop
 end
 
+-- Wrap pbpaste with `/usr/bin/env LC_CTYPE=UTF-8` so macOS launchd's minimal environment
+-- (missing LANG/LC_CTYPE) does not coerce UTF-8 clipboard text into MacRoman or `?`.
+function M.clipboard_exec_argv(argv, has_env)
+  if argv[1] and M.basename(argv[1]) == "pbpaste" and has_env then
+    local wrapped = { "/usr/bin/env", "LC_CTYPE=UTF-8" }
+    append(wrapped, argv)
+    return wrapped
+  end
+  return argv
+end
+
 -- Try each clipboard reader in order.
 --   find_bin(binary) -> absolute path or nil
 --   exec_fn(argv)    -> { ok = bool, stdout = string, stderr = string, code = number } or nil
@@ -691,7 +702,9 @@ end
 local function read_system_clipboard(cfg)
   return M.read_clipboard(
     function(binary) return find_executable(binary, cfg) end,
-    function(argv) return rex.exec(argv, { timeout = 3 }) end
+    function(argv)
+      return rex.exec(M.clipboard_exec_argv(argv, test_path("-x", "/usr/bin/env")), { timeout = 3 })
+    end
   )
 end
 
