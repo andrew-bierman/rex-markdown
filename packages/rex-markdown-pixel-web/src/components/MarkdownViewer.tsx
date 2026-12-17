@@ -45,7 +45,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = React.memo(
     );
 
     return (
-      <div className="rxm-prose">
+      <div className="rxm-prose w-full min-w-0">
         <Streamdown
           mode="static"
           shikiTheme={["github-light", "github-dark"]}
