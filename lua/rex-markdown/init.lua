@@ -50,7 +50,7 @@ M.adapters = {
     watch_flags = { "-e", "process.stdout.write(Bun.markdown.ansi(await Bun.file(process.argv[1]).text()))" },
     idle_flags = {
       "-e",
-      'const out = Bun.markdown.ansi(await Bun.file(process.argv[1]).text()); const p = Bun.spawn(["/usr/bin/less", "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited);',
+      'const out = Bun.markdown.ansi(await Bun.file(process.argv[1]).text()); const less = Bun.which("less"); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
     },
   },
   mdfried = {
