@@ -10,7 +10,7 @@ Agents write plans and notes as Markdown. Reading raw Markdown in an editor, or 
 
 You need:
 
-- Rex `1.0.1+` (API revision `>= 31`; Amber's CLI requires Rex API revision >= 18).
+- Rex `1.0.1` or later.
 - At least one renderer. `cat` is always there. [glow](https://github.com/charmbracelet/glow) renders best.
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path. Opening a named file works without it.
 - [watchexec](https://github.com/watchexec/watchexec) for live reload with `glow`, `mdcat`, `bat` and `cat`. Without it the file opens and does not reload.
@@ -31,12 +31,14 @@ amber.setup({
   plugins = {
     {
       "andrew-bierman/rex-markdown",
-      version = "^0.2.0",
+      version = "^0.4.0",
       -- opts = { renderers = { "glow", "cat" } },
     },
   },
 })
 ```
+
+If you installed Amber with Homebrew, replace the `dofile` path with the path printed by `brew info amber-rex` (for example `/opt/homebrew/opt/amber-rex/libexec/amber.lua`). If your `init.lua` already loads `amber` earlier, omit the `local amber = ...` line.
 
 Then verify and reload:
 
