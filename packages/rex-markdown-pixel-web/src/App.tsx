@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { MarkdownViewer } from "./components/MarkdownViewer";
-import { extractAuthToken } from "./lib/doc-helpers";
+import { extractAuthToken, formatFileMeta } from "./lib/doc-helpers";
 import {
   applyTheme,
   parseThemeParams,
@@ -132,8 +132,8 @@ export function App() {
   }, [token, doc?.watching]);
 
   return (
-    <div className="min-h-screen w-full min-w-0 bg-[var(--bg)] text-[var(--text)]">
-      <header className="sticky top-0 z-30 flex h-7 w-full items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 text-xs">
+    <div className="md-shell @container min-h-screen w-full min-w-0 bg-[var(--bg)] text-[var(--text)]">
+      <header className="md-header sticky top-0 z-30 flex h-7 w-full min-w-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
@@ -160,9 +160,14 @@ export function App() {
             </span>
           )}
         </div>
+        {doc && !doc.isStdin && (
+          <span className="md-header-meta shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+            {formatFileMeta(doc.sizeBytes, doc.mtimeMs)}
+          </span>
+        )}
       </header>
 
-      <main className="mx-auto w-full min-w-0 max-w-3xl px-4 py-4 sm:px-6">
+      <main className="md-main mx-auto w-full min-w-0 max-w-3xl px-3 py-3 @sm:px-5 @sm:py-4 @lg:px-8 @lg:py-6">
         {error ? (
           <div className="rounded-[6px] border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500">
             {error}

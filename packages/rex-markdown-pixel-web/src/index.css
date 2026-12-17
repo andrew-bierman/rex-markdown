@@ -65,11 +65,51 @@
   }
 }
 
+.md-shell {
+  container-type: inline-size;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.md-header-meta {
+  display: none;
+}
+
+@container (min-width: 420px) {
+  .md-header-meta {
+    display: inline;
+  }
+}
+
+@media (max-height: 159px) {
+  .md-header {
+    display: none;
+  }
+}
+
+@container (max-width: 259px) {
+  .md-header {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  .md-main {
+    padding: 0.25rem 0.5rem;
+  }
+}
+
 .rxm-prose {
-  font-size: 0.9375rem;
+  font-size: clamp(13px, 12.5px + 0.25cqi, 15px);
   line-height: 1.65;
   color: var(--text);
   overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rxm-prose > * {
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -84,13 +124,19 @@
   margin-bottom: 0.55em;
 }
 
-.rxm-prose h1 { font-size: 1.625rem; margin-top: 0; }
-.rxm-prose h2 { font-size: 1.3rem; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
-.rxm-prose h3 { font-size: 1.1rem; }
-.rxm-prose h4 { font-size: 0.975rem; }
+.rxm-prose h1 { font-size: clamp(1.25rem, 1.05rem + 1.4cqi, 1.75rem); margin-top: 0; }
+.rxm-prose h2 { font-size: clamp(1.08rem, 0.95rem + 0.9cqi, 1.35rem); padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+.rxm-prose h3 { font-size: clamp(1rem, 0.9rem + 0.5cqi, 1.15rem); }
+.rxm-prose h4 { font-size: clamp(0.92rem, 0.875rem + 0.25cqi, 1rem); }
 
 .rxm-prose p { margin: 0.8em 0; }
-.rxm-prose a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.rxm-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .rxm-prose ul, .rxm-prose ol { margin: 0.8em 0; padding-left: 1.4em; }
 .rxm-prose ul { list-style-type: disc; }
 .rxm-prose ol { list-style-type: decimal; }
@@ -112,6 +158,8 @@
   background: var(--surface);
   border: 1px solid var(--border);
   font-size: 0.85em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .rxm-prose pre {
@@ -122,6 +170,7 @@
   background: var(--surface);
   overflow-x: auto;
   max-width: 100%;
+  box-sizing: border-box;
   font-size: 0.84rem;
   line-height: 1.5;
 }
@@ -159,4 +208,9 @@
   height: auto;
   border-radius: var(--radius);
   margin: 0.85rem 0;
+}
+
+.rxm-prose svg {
+  max-width: 100%;
+  height: auto;
 }
