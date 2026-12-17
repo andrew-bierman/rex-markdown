@@ -26,12 +26,14 @@ amber install andrew-bierman/rex-markdown
 Add `rex-markdown` to your `~/.config/rex/init.lua`:
 
 ```lua
-local amber = require("amber")
+local amber = dofile(os.getenv("HOME") .. "/.local/share/rex/amber/amber.lua")
 amber.setup({
-  {
-    "andrew-bierman/rex-markdown",
-    version = "^0.2.0",
-    -- opts = { renderers = { "glow", "cat" } },
+  plugins = {
+    {
+      "andrew-bierman/rex-markdown",
+      version = "^0.2.0",
+      -- opts = { renderers = { "glow", "cat" } },
+    },
   },
 })
 ```
@@ -165,7 +167,7 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 | --- | --- | --- | --- |
 | `rdxt` | [travelingflwr/rex-doc](https://github.com/travelingflwr/rex-doc) release for Linux | Its own (polls every 400 ms, per its source) | Not installed here, so never run through rex-markdown. |
 | `mddog` (binary `mdd`) | `mise use -g github:qu8n/mddog@v1.4.0` | Its own (file watcher, per its source) | Pin the tag: `@latest` resolved to 1.3.0, which has no Linux asset. Draws images, so it needs a terminal that paints kitty graphics. |
-| `bun` | [bun.sh](https://bun.sh) (1.3+ with `Bun.markdown.ansi`) | Through `watchexec` | Uses `Bun.markdown.ansi`; opens in `/usr/bin/less -R` when reload is off. |
+| `bun` | [bun.sh](https://bun.sh) (1.3+ with `Bun.markdown.ansi`) | Through `watchexec` | Uses `Bun.markdown.ansi`; opens in `less -R` when reload is off (or writes directly to stdout if `less` is absent). |
 | `mdfried` | `mise use -g github:benjajaja/mdfried` | `--watch`, added when `auto_reload` is on | Skipped unless `font_family` is set in `~/.config/mdfried/config.toml`; otherwise its first run blocks on a font prompt. The name must match `fc-list` exactly. Headings are kitty images. |
 | `glow` | `mise use -g glow` or your package manager | Through `watchexec` | Runs as a pager (`-p`) when nothing watches it. |
 | `mdcat` | `mise use -g github:swsnr/mdcat` | Through `watchexec` | Detects Rex as plain ANSI, so no images. |

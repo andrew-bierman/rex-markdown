@@ -526,7 +526,7 @@ test("bun with reload runs under watchexec with stdout Bun.markdown.ansi script"
   })
 end)
 
-test("bun without reload or watchexec runs via /usr/bin/less -R pager", function()
+test("bun without reload or watchexec runs via less -R pager when present and stdout fallback otherwise", function()
   local cfg = M.configure({ renderers = { "bun" }, auto_reload = false })
   local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
   assert(r.ok)
@@ -534,7 +534,7 @@ test("bun without reload or watchexec runs via /usr/bin/less -R pager", function
   eq(r.reload, false)
   eq(r.argv[1], "/bin/bun")
   eq(r.argv[2], "-e")
-  assert(r.argv[3]:find("/usr/bin/less", 1, true) and r.argv[3]:find("-R", 1, true), r.argv[3])
+  assert(r.argv[3]:find('Bun.which("less")', 1, true) and r.argv[3]:find("-R", 1, true) and r.argv[3]:find("process.stdout.write(out)", 1, true), r.argv[3])
   eq(r.argv[4], FILE)
 
   local no_wx = M.resolve(M.configure({ renderers = { "bun" } }), probe_from(without(ALL, "watchexec")), { file = FILE })
