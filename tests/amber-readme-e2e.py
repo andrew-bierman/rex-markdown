@@ -48,6 +48,28 @@ def extract_amber_lua_snippet(readme_text: str) -> str:
     return m.group(1) + "\n"
 
 
+def assert_amber_install_order(readme_text: str) -> None:
+    idx = readme_text.find("### With Amber")
+    if idx == -1:
+        raise RuntimeError("Could not find '### With Amber' section in README.md")
+    end = readme_text.find("<details>", idx)
+    section = readme_text[idx:end] if end != -1 else readme_text[idx:]
+    positions = [
+        ("init.lua snippet", section.find("```lua")),
+        ("rex config reload", section.find("rex config reload")),
+        ("amber install", section.find("amber install")),
+        ("rex config check", section.find("rex config check")),
+    ]
+    missing = [name for name, pos in positions if pos == -1]
+    if missing:
+        raise AssertionError(f"Missing Amber install steps in README.md: {missing}")
+    if not (positions[0][1] < positions[1][1] < positions[2][1] < positions[3][1]):
+        raise AssertionError(
+            "README.md With Amber steps must be ordered "
+            f"init.lua -> rex config reload -> amber install -> rex config check: {positions}"
+        )
+
+
 def run_cmd(cmd, *, env, cwd=None, timeout=120, check=True):
     res = subprocess.run(
         cmd,
@@ -115,7 +137,9 @@ def test_amber_readme_snippet(repo_root: Path, root: Path, rex_bin: str):
 
     endpoint = f"unix://{socket_path}"
     init_lua = root / "init.lua"
-    snippet = extract_amber_lua_snippet((repo_root / "README.md").read_text(encoding="utf-8"))
+    readme_text = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert_amber_install_order(readme_text)
+    snippet = extract_amber_lua_snippet(readme_text)
     if '^0.2.' in snippet:
         raise AssertionError(f"README Amber snippet still has stale ^0.2.x version:\n{snippet}")
     init_lua.write_text(snippet, encoding="utf-8")

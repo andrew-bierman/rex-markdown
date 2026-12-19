@@ -10,13 +10,7 @@ Needs Rex `1.0.1+` and any renderer (`cat` always works; [glow](https://github.c
 
 ### With Amber (recommended)
 
-Install with [Amber](https://github.com/rawnly/amber):
-
-```sh
-amber install andrew-bierman/rex-markdown
-```
-
-Add `rex-markdown` to your `~/.config/rex/init.lua`:
+Add `rex-markdown` to `~/.config/rex/init.lua` for [Amber](https://github.com/rawnly/amber):
 
 ```lua
 local amber = dofile(os.getenv("HOME") .. "/.local/share/rex/amber/amber.lua")
@@ -31,12 +25,14 @@ amber.setup({
 })
 ```
 
-If you installed Amber with Homebrew, replace the `dofile` path with the path printed by `brew info amber-rex` (for example `/opt/homebrew/opt/amber-rex/libexec/amber.lua`). If your `init.lua` already loads `amber` earlier, omit the `local amber = ...` line.
+If you installed Amber with Homebrew, replace the `dofile` path with the path printed by `brew info amber-rex` (for example `/opt/homebrew/opt/amber-rex/libexec/amber.lua`). If your `init.lua` already loads `amber`, omit the `local amber = ...` line.
 
-Then verify and reload:
+Reload Rex so Amber reads the plugin list, install the plugin, and check the config:
 
 ```sh
-rex config check && rex config reload
+rex config reload
+amber install andrew-bierman/rex-markdown
+rex config check
 ```
 
 <details>
@@ -62,7 +58,7 @@ rex do md_paste                         # render Markdown from the system clipbo
 rex do md_paste text="# Quick note"     # render inline Markdown
 ```
 
-A split opens to the right with the rendered file. Edit the file and the pane updates. Real output from a throwaway session, with `glow` and `watchexec`:
+A split opens to the right with the rendered file. Edit the file and the pane updates. Example output with `glow` and `watchexec`:
 
 ```text
 $ rex do md_open path=notes.md

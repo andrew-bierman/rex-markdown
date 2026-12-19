@@ -8,7 +8,7 @@ The branch is based on refreshed `origin/main` at [`1d93cc1`](https://github.com
 
 | Capability | Evidence |
 | --- | --- |
-| Open an explicit Markdown file in a horizontal split and reopen the last file across config reloads. | [Usage and verification](../README.md#quick-start) · [Action implementation](../lua/rex-markdown/init.lua) |
+| Open an explicit Markdown file in a horizontal split and reopen the last file across config reloads. | [Usage and verification](../README.md#try-it) · [Action implementation](../lua/rex-markdown/init.lua) |
 | Choose from a renderer chain, report skips and use an explicit renderer. Reload is available when the renderer supports it or pinned watchexec is available. | [Renderer guide](../README.md) · [Lua fixtures](../tests/core_test.lua) |
 | List Markdown under the invoking pane’s directory and open the choice. Fixture cancellation preserves pane count and reopen state. | [Merged picker fixture](https://github.com/andrew-bierman/rex-markdown/pull/2) · [Smoke tests](../tests/rex/smoke.sh) |
 
@@ -16,7 +16,7 @@ The branch is based on refreshed `origin/main` at [`1d93cc1`](https://github.com
 
 | Rank | Owner and dependency | Evidence needed to clear |
 | --- | --- | --- |
-| 1. Mise renderer shim can pass its probe then fail in the pane. | `rxmd-q5a1` integrates the correction from completed `rxmd-7jw`. | Green PR checks and isolated proof using a real shim on current main. [Known limitation](../README.md#limitations-and-what-is-untested) |
+| 1. Mise renderer shim can pass its probe then fail in the pane. | `rxmd-q5a1` integrates the correction from completed `rxmd-7jw`. | Green PR checks and isolated proof using a real shim on current main. [Known limitation](LIMITATIONS.md) |
 | 2. A symlinked Markdown file can stay stale when its target is edited elsewhere. | `rxmd-jcfc`. Reuse the short SSD fixture in `rxmd-87h9` for verification. | A same-pane refresh with watchexec 2.8.0 after an edit through the target, plus an ordinary atomic-save control and successful teardown. [Watcher code](../lua/rex-markdown/init.lua) |
 | 3. Roadmap and release evidence need to land. | `rxmd-87h9` owns the branch and proof. The publisher and run operator own the PR and merged-revision evidence. | Reviewable commit, branch CI, merge SHA, and a comment on `rxmd-g7by`. [Release handoff](RELEASING.md) |
 | 4. Missing or renamed documents can leave a stale preview. | Existing `rxmd-rii` owns this scope, with cases in `rxmd-jfx` and `rxmd-sqp`. | Isolated missing and renamed document proof from the existing work. |
