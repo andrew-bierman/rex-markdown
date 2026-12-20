@@ -4,6 +4,8 @@ Show a Markdown file in a split beside your terminal in [Rex](https://www.superl
 
 Agents write plans and notes as Markdown. This opens the file next to the pane you're working in and re-renders it on save. It's a small Lua module, not a renderer: it picks the first renderer you have installed (`bun`, `glow`, `mdcat`, `bat`, `cat` and others) and tells you which one ran.
 
+![rex-markdown rendering a Markdown file in a Rex split](docs/screenshot.png)
+
 ## Install
 
 Needs Rex `1.0.1+` and any renderer (`cat` always works; [glow](https://github.com/charmbracelet/glow) looks best). Optional: [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for `md_pick` and `md_open` without a path, [watchexec](https://github.com/watchexec/watchexec) for live reload.
