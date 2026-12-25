@@ -33,6 +33,12 @@ git -C "$UP" tag v9.9.9
 REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null
 [ "$(git -C "$P2" describe --tags --exact-match HEAD)" = "v9.9.9" ] || fail "HEAD did not move to the newer tag"
 
+# A prerelease is not the latest release, and a tag moved upstream must not break updates.
+git -C "$UP" tag v11.0.0-rc.1
+git -C "$UP" tag -f v0.1.0 HEAD >/dev/null
+REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null || fail "a moved tag broke the update"
+git -C "$P2" tag --points-at HEAD | grep -qx v9.9.9 || fail "a prerelease was installed as the latest release"
+
 # (b) piped into bash, as curl | bash does.
 CFG3="$CFG/cfg3"
 REPO_URL="$UP" REX_CONFIG_DIR="$CFG3" bash < "$ROOT/install.sh" >/dev/null || fail "piped run failed"

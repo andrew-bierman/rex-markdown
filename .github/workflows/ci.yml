@@ -1,0 +1,62 @@
+# Lint, unit tests and the server-side Rex suites. release-checks.yml holds the required
+# `fixtures` and `factory-proof` jobs and runs the script-mode smoke and Amber suites.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y lua-check
+      - run: luacheck lua tests examples
+
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 luajit
+      - run: lua5.1 tests/core_test.lua
+      - run: luajit tests/core_test.lua
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install verified Rex 1.0.1 (API 31)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz -o rex.tar.gz
+          echo '5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  rex.tar.gz' | sha256sum -c -
+          mkdir rex-bin
+          tar -xzf rex.tar.gz -C rex-bin rex
+          echo "$RUNNER_TEMP/rex-bin" >> "$GITHUB_PATH"
+      - name: Install ripgrep, jq and verified watchexec 2.8.0
+        run: |
+          sudo apt-get update && sudo apt-get install -y ripgrep jq
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 https://github.com/watchexec/watchexec/releases/download/v2.8.0/watchexec-2.8.0-x86_64-unknown-linux-gnu.tar.xz -o watch.tar.xz
+          echo '21839e9840ef592b4d571885ccbd692f54ae5bd4231f3caf29fcf31fa7723afe  watch.tar.xz' | sha256sum -c -
+          tar -xJf watch.tar.xz -C rex-bin --strip-components=1 watchexec-2.8.0-x86_64-unknown-linux-gnu/watchexec
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Exercise registered actions on an isolated Rex server
+        timeout-minutes: 8
+        run: scripts/e2e actions

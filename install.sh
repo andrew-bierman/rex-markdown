@@ -26,12 +26,12 @@ USAGE
 
   mkdir -p "$CONFIG_DIR/plugins"
   if [ -d "$PLUGIN_DIR/.git" ]; then
-    git -C "$PLUGIN_DIR" fetch -q --tags origin
+    git -C "$PLUGIN_DIR" fetch -q --tags --force origin
   else
     git clone -q "$REPO_URL" "$PLUGIN_DIR"
   fi
 
-  REF="${REF:-$(git -C "$PLUGIN_DIR" -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname 2>/dev/null | head -n1 || true)}"
+  REF="${REF:-$(git -C "$PLUGIN_DIR" -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -n1 || true)}"
   [ -n "$REF" ] || REF="$(git -C "$PLUGIN_DIR" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
   [ -n "$REF" ] || { echo "could not determine a ref to install in $PLUGIN_DIR; set REF=<tag|branch|commit>" >&2; return 1; }
   # Branch names resolve to the remote tip so a re-run updates; tags and commits resolve as given.

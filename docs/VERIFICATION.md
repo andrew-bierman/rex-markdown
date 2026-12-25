@@ -1,10 +1,10 @@
 # Verification
 
-"Verified" below means observed in the headless `tests/rex/smoke.sh` and `tests/rex/minimal-path-e2e.sh` suites or the 44 tests in `tests/core_test.lua`. The macOS run used Rex preview.25 (API 24).
+"Verified" below means observed in the headless `tests/rex/smoke.sh`, `tests/rex/minimal-path-e2e.sh` and `tests/e2e_rex.py` suites or the 68 tests in `tests/core_test.lua`. The macOS run used Rex preview.25 (API 24).
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
-| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering, paste helpers | Verified | `tests/core_test.lua` (44 tests, pure Lua 5.1 and LuaJIT) |
+| `setup{}` defaults, validation, argv building, renderer resolution, width and theme rules, file ordering, paste helpers | Verified | `tests/core_test.lua` (68 tests, pure Lua 5.1 and LuaJIT) |
 | Module loads with `rex config check`, registers four actions, no warnings | Verified | smoke test |
 | `md_open path=...` opens exactly one split, which runs the chosen renderer | Verified | smoke test, with a stub renderer and real `glow` |
 | The invoking pane keeps focus; the split is horizontal at ratio 0.5 | Verified | smoke test, `rex session inspect` |
@@ -14,6 +14,7 @@
 | `md_reopen` reports "no previous file", then reopens the last file | Verified | smoke test |
 | `md_pick` file listing, ordering and opening the choice | Verified, but with `rex.ui.pick` replaced by a stub that picks the first item | smoke test |
 | The real picker UI in a Rex app (`rex.ui.pick`) | UNTESTED | `rex do` shows the question on every connected app, so it was not run against live apps |
+| Actions registered in the server's own `init.lua`: argument schemas, pane, window and directory targeting, panels, zoomed panes, simultaneous pastes, prompts with no app connected | Verified on Linux with Rex 1.0.1 (API 31) | `tests/e2e_rex.py` |
 | Refusal when the action runs against a remote host (`ctx.server`) | UNTESTED | Only the `is_remote` check is unit-tested; no remote host was available |
 | Picker root comes from the invoking pane's working directory | Verified on macOS with Rex preview.25 (API 24) | Headless picker fixture selects and renders the file from that directory. Cancellation leaves the pane count and reopen state unchanged |
 | `rdxt` as a renderer, including its reload | UNTESTED | Not installed here |

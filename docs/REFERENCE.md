@@ -4,7 +4,7 @@
 
 | Action | What it does |
 | --- | --- |
-| `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against the same directory the picker searches. `renderer=glow` forces one renderer for this call and never falls back. |
+| `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against `root`, or else the working directory of the program in the invoking pane. If neither is known, the action fails. `renderer=glow` forces one renderer for this call and never falls back. |
 | `md_pick` | Picker over the Markdown files under the current directory, plans and top-level files first. Takes `renderer=`. |
 | `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-markdown/last`, so it survives `rex config reload`. Takes `renderer=`. |
 | `md_paste` | Renders Markdown from `text=`, the system clipboard (`pbpaste` on macOS; `wl-paste`, `xclip`, or `xsel` on Linux), or an interactive input prompt (`prompt=true`, or automatically when the clipboard is empty). Writes a snapshot to `~/.cache/rex-markdown/pastes/paste-<timestamp>.md` (pruning older files past 20), updates `md_reopen` state, and opens it in a split without `watchexec`. Takes `text=`, `renderer=`, and `prompt=`. |
@@ -30,7 +30,7 @@ All settings are optional. `setup{}` rejects unknown keys and wrong types with a
 | `auto_reload` | `true` | Re-render when the file changes. See [Reload](#reload). |
 | `glob` | `"*.md"` | Passed to `rg --files --follow -g` for the picker. Symlinked files are listed; `.gitignore`, `.ignore` and hidden files and directories are skipped (ripgrep defaults). The picker shows at most 2000 files and says so in its title when more match. |
 | `root` | unset | Directory the picker searches. Default: the working directory of the program in the invoking pane, then the directory of the last opened file. There is no `$HOME` fallback: with none of those, the picker asks you to set `root`. Must be absolute or start with `~`. |
-| `width` | unset | Columns. Passed only to a renderer whose `--help` documents a width flag: `glow -w`, `mdcat --columns`, `bat --terminal-width`. Ignored by `rdxt`, `mddog` and `mdfried`. `width = 0` reaches `glow` only, where it means "no wrapping". |
+| `width` | unset | Columns. Passed only to a renderer whose `--help` documents a width flag: `glow -w`, `mdcat --columns`, `bat --terminal-width`. `bun` wraps at this width too, or at the pane width when unset. Ignored by `rdxt`, `mddog` and `mdfried`. `width = 0` reaches `glow` only, where it means "no wrapping". |
 | `theme` | unset | Style name. Passed only to `glow -s` and `bat --theme`. `mdfried` reads its own config file. |
 | `path_search` | `{}` | Extra directories searched first for renderer binaries. A leading `~` is expanded. |
 
@@ -44,7 +44,7 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 | --- | --- | --- | --- |
 | `rdxt` | [travelingflwr/rex-doc](https://github.com/travelingflwr/rex-doc) release for Linux | Its own (polls every 400 ms, per its source) | Not installed here, so never run through `rex-markdown`. |
 | `mddog` (binary `mdd`) | `mise use -g github:qu8n/mddog@v1.4.0` | Its own (file watcher, per its source) | Pin the tag: `@latest` resolved to 1.3.0, which has no Linux asset. Draws images, so it needs a terminal that paints kitty graphics. |
-| `bun` | [bun.sh](https://bun.sh) (1.3+ with `Bun.markdown.ansi`) | Through `watchexec` | Uses `Bun.markdown.ansi`; opens in `less -R` when reload is off (or writes directly to stdout if `less` is absent). |
+| `bun` | [bun.sh](https://bun.sh) (1.3+ with `Bun.markdown.ansi`) | Through `watchexec` | Uses `Bun.markdown.ansi`; opens in `less -R` when reload is off (or writes directly to stdout if `less` is absent). Runs with `--config=/dev/null --env-file=/dev/null`, because Bun would otherwise run code configured by a `bunfig.toml` or `.env` beside the document. |
 | `mdfried` | `mise use -g github:benjajaja/mdfried` | `--watch`, added when `auto_reload` is on | Skipped unless `font_family` is set in `~/.config/mdfried/config.toml`; otherwise its first run blocks on a font prompt. The name must match `fc-list` exactly. Headings are kitty images. |
 | `glow` | `mise use -g glow` or your package manager | Through `watchexec` | Runs as a pager (`-p`) when nothing watches it. |
 | `mdcat` | `mise use -g github:swsnr/mdcat` | Through `watchexec` | Detects Rex as plain ANSI, so no images. |
@@ -57,7 +57,7 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 
 The watcher runs inside the pane command, never in Lua, because Rex actions stop after 30 seconds. Renderers with their own reload (`rdxt`, `mddog`, `mdfried`) use it. Other renderers use `watchexec`, which normally watches the file's directory and filters by filename so saves by rename trigger a refresh. Install it with `mise use -g watchexec`.
 
-When you open a symlink, `watchexec` watches its resolved target so edits to the target refresh the same pane. The renderer, open result, and `md_reopen` use the link pathname you opened. If the host cannot resolve the target, the watcher uses the opened pathname.
+When you open a symlink, `watchexec` watches its resolved target so edits to the target refresh the same pane. The link is watched too, so pointing it at another file also refreshes. The renderer, open result, and `md_reopen` use the link pathname you opened. If the host cannot resolve the target, the watcher uses the opened pathname.
 
 If `watchexec` is missing, the file still opens without reload and the notice says "reload is off" and why. Set `auto_reload = false` to skip the watcher on purpose.
 

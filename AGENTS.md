@@ -1,8 +1,9 @@
 # rex-markdown contributor checks
 
-Run the portable checks from the repository root. GitHub Actions runs the Lua 5.1 suite and both syntax checks in the [Release checks workflow](.github/workflows/release-checks.yml). LuaJIT is a second local check.
+Run the portable checks from the repository root. The [CI workflow](.github/workflows/ci.yml) runs luacheck, both Lua suites and `scripts/e2e actions`. The [Release checks workflow](.github/workflows/release-checks.yml) holds the required jobs: the Lua 5.1 suite, shell syntax checks and all of `scripts/e2e`.
 
 ```sh
+luacheck lua tests examples
 lua5.1 tests/core_test.lua
 luajit tests/core_test.lua
 bash -n tests/check.sh
@@ -15,7 +16,9 @@ Run the Rex integration suite with Python 3.9+, a fixture-compatible Rex on PATH
 ```sh
 scratch="$HOME/.cache/rxm"
 mkdir -p "$scratch"
-TMPDIR="$scratch" bash tests/rex/smoke.sh
+TMPDIR="$scratch" bash tests/rex/smoke.sh   # script mode: rex do init.lua --action NAME
+TMPDIR="$scratch" python3 -I tests/e2e_rex.py   # server mode: the plugin in the server's own init.lua
+TMPDIR="$scratch" scripts/e2e   # every suite, including Amber (needs the network)
 ```
 
 On the rig, use a writable SSD-backed parent and confirm its mount with `findmnt --target "$scratch"`. Budget for the entire absolute socket pathname, including `/rex-test-XXXXXXXX/rex.sock`. Keep it at or below 103 bytes for macOS and Linux compatibility. The launcher uses the supplied `TMPDIR` directly and fails before invoking Rex if it cannot create the fixture directory there. Outside the rig, the launcher retains its historical default when `TMPDIR` is unset.

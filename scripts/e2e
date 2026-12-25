@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
+# scripts/e2e          every isolated-Rex suite
+# scripts/e2e actions  only the suites where the server runs the registered actions or has a minimal PATH
 set -euo pipefail
+case "${1:-all}" in
+  all | actions) suite=${1:-all} ;;
+  *) echo "usage: scripts/e2e [all|actions]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 export TMPDIR="${TMPDIR:-$HOME/.cache/rex-e2e}"
 mkdir -p "$TMPDIR"
 rex version
+
+python3 -I tests/e2e_rex.py
+bash tests/rex/minimal-path-e2e.sh
+if [[ $suite == actions ]]; then exit 0; fi
 
 # Amber compatibility check: local path load, setup(opts, ctx) idempotency, and action metadata
 amber_tmp="$(mktemp -d "$TMPDIR/amber-e2e.XXXXXX")"

@@ -22,6 +22,14 @@ local M = {}
 
 -- Pure core -------------------------------------------------------------------------------------
 
+-- Bun runs `preload` scripts from a bunfig.toml in its working directory and loads .env there, where a
+-- LESSOPEN would run a command through less. The pane starts in the document's directory, so without
+-- these flags opening a README could run code that sits beside it. The probe needs them too.
+local BUN_ISOLATED = { "--config=/dev/null", "--env-file=/dev/null" }
+local BUN_RENDER = "const args = process.argv.slice(1); const file = args.pop(); "
+  .. "const columns = Number(args[0]) || process.stdout.columns || 80; "
+  .. "const out = Bun.markdown.ansi(await Bun.file(file).text(), { columns }); "
+
 -- Every adapter is data. Flags are listed only where the tool's own --help documents them
 -- (captures in docs/DESIGN.md, "Renderer facts").
 --   binary            program name looked up on disk
@@ -34,6 +42,7 @@ local M = {}
 --   watch_flags       passed only when a watchexec wrapper is in play
 --   idle_flags        passed only when no watchexec wrapper is in play (for example glow's pager)
 --   width_flag        flag taking a column count; width_zero says 0 is documented as valid
+--   width_arg         the width is a bare argument before the file, not a flag
 --   theme_flag        flag taking a theme or style name
 --   needs_font_family mdfried blocks on an interactive font prompt without a configured font
 M.adapters = {
@@ -45,12 +54,13 @@ M.adapters = {
   },
   bun = {
     binary = "bun",
-    probe_args = { "-e", "if (typeof Bun?.markdown?.ansi !== 'function') process.exit(1)" },
-    reload = "external",
-    watch_flags = { "-e", "process.stdout.write(Bun.markdown.ansi(await Bun.file(process.argv[1]).text()))" },
+    flags = BUN_ISOLATED,
+    probe_args = { BUN_ISOLATED[1], BUN_ISOLATED[2], "-e", "if (typeof Bun?.markdown?.ansi !== 'function') process.exit(1)" },
+    reload = "external", width_arg = true,
+    watch_flags = { "-e", BUN_RENDER .. "process.stdout.write(out);" },
     idle_flags = {
       "-e",
-      'const out = Bun.markdown.ansi(await Bun.file(process.argv[1]).text()); const less = Bun.which("less"); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
+      BUN_RENDER .. 'const less = Bun.which("less"); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
     },
   },
   mdfried = {
@@ -80,7 +90,7 @@ M.watcher = { binary = "watchexec", probe_args = { "--version" } }
 -- Clipboard readers tried in order under minimal PATH (macOS pbpaste, then Wayland/X11 on Linux).
 M.clipboard_tools = {
   { binary = "pbpaste", args = {} },
-  { binary = "wl-paste", args = { "--no-newline" } },
+  { binary = "wl-paste", args = { "--no-newline", "--type", "text" } },
   { binary = "xclip", args = { "-o", "-selection", "clipboard" } },
   { binary = "xsel", args = { "-ob" } },
 }
@@ -270,27 +280,45 @@ function M.sort_files(files)
   return out
 end
 
+-- watchexec's own --clear can reach the terminal after a fast renderer has already printed, which
+-- blanks the preview. The wrapped command clears the screen itself, then becomes the renderer. The
+-- renderer and its arguments are positional parameters, so the shell never parses a file name.
+M.CLEAR_THEN_EXEC = [[printf '\033[H\033[2J\033[3J'; exec "$@"]]
+
 -- Wrap a renderer command so the pane re-renders when the file changes. watchexec's own help
 -- advises watching the containing directory and filtering by file name, because some editors
 -- replace the file on save. Watch the file directly when the filter would misinterpret its name.
-local function watch_wrapper(watchexec, watch_path)
+-- `link_path` is the symlink that was opened, watched as well because it can be replaced.
+local function watch_wrapper(watchexec, watch_path, link_path)
+  local function unfilterable(base)
+    return base:find("[%*%?%[%]{}!]") or base:find("\\", 1, true) or base:find("%s$")
+  end
   local base = M.basename(watch_path)
   local argv = { watchexec }
-  if base:find("[%*%?%[%]{}!]") or base:find("\\", 1, true) or base:find("%s$") then
+  local function filter(name)
+    -- An attached value avoids option and @argfile parsing of the basename.
+    if name:find("^[-@]") then
+      argv[#argv + 1] = "--filter=" .. name
+    else
+      -- Filters use gitignore syntax, where a leading # starts a comment.
+      append(argv, { "-f", (name:gsub("^#", "\\#")) })
+    end
+  end
+  if unfilterable(base) then
     append(argv, { "-w", watch_path })
   else
     append(argv, { "-W", M.dirname(watch_path) })
-    -- An attached value avoids option and @argfile parsing of the basename.
-    if base:find("^[-@]") then
-      argv[#argv + 1] = "--filter=" .. base
-    else
-      append(argv, { "-f", base })
+    filter(base)
+    if link_path and not unfilterable(M.basename(link_path)) then
+      append(argv, { "-W", M.dirname(link_path) })
+      if M.basename(link_path) ~= base then filter(M.basename(link_path)) end
     end
   end
   -- --shell=none: watchexec otherwise joins the command into one string and runs it through a shell,
   -- so a file name like `a;touch x.md` would execute. With none, each argv element is passed to
   -- execvp as is (`watchexec --help`, "--shell").
-  append(argv, { "--shell=none", "--ignore-nothing", "-c", "-r", "--" })
+  -- -q: watchexec's status lines race the renderer's output the same way.
+  append(argv, { "--shell=none", "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh" })
   return argv
 end
 
@@ -313,8 +341,9 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
       watchexec, why = probe(M.watcher)
     end
     if watchexec then
-      local watch_path = opts.resolve_watch_path and opts.resolve_watch_path(opts.file)
-      wrapper = watch_wrapper(watchexec, watch_path or opts.file)
+      local watch_path, is_link
+      if opts.resolve_watch_path then watch_path, is_link = opts.resolve_watch_path(opts.file) end
+      wrapper = watch_wrapper(watchexec, watch_path or opts.file, watch_path and is_link and opts.file or nil)
       append(flags, adapter.watch_flags)
       reload, via = true, "watchexec"
     else
@@ -328,6 +357,9 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
 
   if cfg.width ~= nil and adapter.width_flag and (cfg.width > 0 or adapter.width_zero) then
     append(flags, { adapter.width_flag, tostring(cfg.width) })
+  end
+  if cfg.width ~= nil and cfg.width > 0 and adapter.width_arg then
+    append(flags, { tostring(cfg.width) })
   end
   if cfg.theme ~= nil and adapter.theme_flag then
     append(flags, { adapter.theme_flag, cfg.theme })
@@ -398,7 +430,7 @@ end
 --   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
 --   opts   file (absolute path), has_font_family (bool), only (renderer name or mode to force),
 --          auto_reload (optional bool override), resolve_watch_path (optional function(file)
---          returning the absolute watch path or nil)
+--          returning the absolute watch path or nil, then whether file is itself a symlink)
 -- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
 -- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
 function M.resolve(cfg, probe, opts)
@@ -474,6 +506,30 @@ function M.format_failure(result, file)
   return "rex-markdown: no usable renderer for " .. M.basename(file) .. ". Tried: " .. describe_skipped(result.skipped)
 end
 
+-- Rex rejects a whole pick when one id is not valid UTF-8, and its Lua has no `utf8` library.
+function M.is_utf8(text)
+  local i = 1
+  while i <= #text do
+    local lead = text:byte(i)
+    local extra, low, high = 0, 128, 191
+    if lead >= 194 and lead <= 223 then extra = 1
+    elseif lead >= 224 and lead <= 239 then
+      extra = 2
+      if lead == 224 then low = 160 elseif lead == 237 then high = 159 end
+    elseif lead >= 240 and lead <= 244 then
+      extra = 3
+      if lead == 240 then low = 144 elseif lead == 244 then high = 143 end
+    elseif lead >= 128 then return false end
+    for offset = 1, extra do
+      local byte = text:byte(i + offset)
+      if byte == nil or byte < low or byte > high then return false end
+      low, high = 128, 191
+    end
+    i = i + extra + 1
+  end
+  return true
+end
+
 -- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
 function M.is_remote(ctx)
   return type(ctx) == "table" and ctx.server ~= nil
@@ -496,12 +552,14 @@ function M.paste_filename(timestamp, suffix)
   return "paste-" .. ts .. ".md"
 end
 
--- Return the oldest paste-*.md filenames to delete so at most `max_files` remain.
-function M.files_to_prune(names, max_files)
+-- Return the oldest generated paste names to delete so at most `max_files` remain. Files the user
+-- named are neither counted nor deleted, and `keep` survives even if the clock moved backwards.
+function M.files_to_prune(names, max_files, keep)
   local limit = max_files or M.PASTE_MAX_FILES
   local matched = {}
   for _, name in ipairs(names or {}) do
-    if type(name) == "string" and name:match("^paste%-.*%.md$") then
+    if type(name) == "string"
+      and (name:match("^paste%-%d+%-%d+%.md$") or name:match("^paste%-%d+%-%d+%-%d+%.md$")) then
       matched[#matched + 1] = name
     end
   end
@@ -521,8 +579,9 @@ function M.files_to_prune(names, max_files)
     return a < b
   end)
   local drop = {}
-  for i = 1, #matched - limit do
-    drop[i] = matched[i]
+  for _, name in ipairs(matched) do
+    if #drop == #matched - limit then break end
+    if name ~= keep then drop[#drop + 1] = name end
   end
   return drop
 end
@@ -606,13 +665,13 @@ local function resolve_watch_path(file)
   local r = rex.exec({ "realpath", file }, { timeout = 2 })
   if r and r.ok then
     local path = r.stdout:gsub("\n$", "")
-    if path:sub(1, 1) == "/" and not path:find("\0", 1, true) then return path end
+    if path:sub(1, 1) == "/" and not path:find("\0", 1, true) then return path, test_path("-L", file) end
   end
 end
 
 local function file_is_large(file)
   -- find -size +Nk is POSIX; rounds up to whole kilobytes.
-  local r = rex.exec({ "find", file, "-maxdepth", "0", "-size", "+" .. MAX_FILE_KB .. "k", "-print" }, { timeout = 5 })
+  local r = rex.exec({ "find", "-H", file, "-maxdepth", "0", "-size", "+" .. MAX_FILE_KB .. "k", "-print" }, { timeout = 5 })
   return r ~= nil and r.ok == true and r.stdout ~= ""
 end
 
@@ -657,8 +716,9 @@ end
 
 -- A probe that finds a binary on disk and proves it runs. A mise shim can exist for a tool that has
 -- no active version; running it fails, so every candidate is tried in order and the first one that
--- runs wins. The first failure is reported only when nothing works.
-local function make_probe(cfg)
+-- runs wins. The first failure is reported only when nothing works. `cwd` is where the program will
+-- run: a shim can work in one directory and refuse in another (an untrusted mise.toml, for example).
+local function make_probe(cfg, cwd)
   local dirs = M.search_dirs(cfg)
   local cache = {}
   return function(adapter)
@@ -680,7 +740,7 @@ local function make_probe(cfg)
           local argv = { candidate }
           append(argv, adapter.probe_args)
           -- Lua reference, rex.exec: runs without a shell; non-zero exit is a result, check `ok`.
-          local r, err = rex.exec(argv, { timeout = 5 })
+          local r, err = rex.exec(argv, { cwd = cwd, timeout = 5 })
           local reason
           if r == nil then
             reason = "`" .. candidate .. "` did not start: " .. tostring(err)
@@ -717,7 +777,7 @@ local function mdfried_has_font_family()
 end
 
 local function read_last()
-  if last_file then return last_file end
+  -- The state file wins over memory: `rex do init.lua --action` runs in another Lua state.
   local line = read_first_line(state_dir() .. "/last")
   if line and line ~= "" then last_file = line end
   return last_file
@@ -741,10 +801,9 @@ local function remember(file)
   f:close()
 end
 
--- Directory the picker searches and relative paths resolve against: the `root` setting, then the
--- working directory of the program in the invoking pane (best effort, as the rdxt plugin does),
--- then the directory of the last opened file. There is no HOME fallback; nil means "ask for `root`".
-local function base_dir(ctx)
+-- Directory relative paths resolve against: the `root` setting, then the working directory of the
+-- program in the invoking pane (best effort, as the rdxt plugin does).
+local function pane_dir(ctx)
   if config.root then return config.root end
   if ctx.block_id ~= nil then
     -- Lua reference, rex.block.call, terminal method `process`
@@ -754,6 +813,15 @@ local function base_dir(ctx)
       return info.foreground.cwd
     end
   end
+  return nil
+end
+
+-- Directory the picker searches: as above, then the directory of the last opened file. The picker
+-- shows what it found; an explicit relative path must not silently open another project's file.
+-- There is no HOME fallback; nil means "ask for `root`".
+local function base_dir(ctx)
+  local dir = pane_dir(ctx)
+  if dir then return dir end
   local last = read_last()
   if last then return M.dirname(last) end
   return nil -- no safe default: scanning $HOME is slow and surprising
@@ -765,7 +833,7 @@ local NO_ROOT = "rex-markdown: cannot tell which directory to use. Set `root` in
 local function absolute(path, ctx)
   path = M.expand_home(path, home())
   if path:sub(1, 1) == "/" then return path end
-  local base = base_dir(ctx)
+  local base = pane_dir(ctx)
   if not base then error(NO_ROOT, 0) end
   return base .. "/" .. path
 end
@@ -781,7 +849,7 @@ local function list_markdown(ctx)
   local dir = base_dir(ctx)
   if not dir then error(NO_ROOT, 0) end
   if not test_path("-d", dir) then error("rex-markdown: directory does not exist: " .. dir, 0) end
-  local probe = make_probe(config)
+  local probe = make_probe(config, dir)
   local rg, why = probe({ binary = "rg", probe_args = { "--version" } })
   if not rg then error("rex-markdown: cannot list files without ripgrep: " .. tostring(why), 0) end
   -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
@@ -791,13 +859,20 @@ local function list_markdown(ctx)
   if r == nil or r.code == -1 or r.timed_out then
     error("rex-markdown: listing files under " .. dir .. " failed or timed out (10s)", 0)
   end
-  -- rg exits 1 when nothing matched and 2 on errors, which can still carry a partial list.
+  -- rg exits 1 when nothing matched and 2 on errors. One dangling symlink or unreadable directory is
+  -- an error too, and the rest of the list is still good.
   if r.code ~= 0 and r.code ~= 1 then
     local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-    error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0)
+    if (r.stdout or "") == "" then error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0) end
+    rex.log("warn", "rex-markdown: some files under " .. dir .. " could not be listed: " .. first)
   end
-  local files = {}
-  for name in r.stdout:gmatch("[^%z]+") do files[#files + 1] = name end
+  local files, unusable = {}, 0
+  for name in r.stdout:gmatch("[^%z]+") do
+    if M.is_utf8(name) then files[#files + 1] = name else unusable = unusable + 1 end
+  end
+  if unusable > 0 then
+    rex.log("warn", "rex-markdown: skipped " .. unusable .. " file name(s) that are not valid UTF-8")
+  end
   if #files == 0 then
     error("rex-markdown: no files matching `" .. config.glob .. "` under " .. dir, 0)
   end
@@ -817,8 +892,12 @@ local function pick_file(ctx)
     title = "Open Markdown (first " .. PICK_LIMIT .. " of " .. #files .. "; narrow `glob` or `root`)"
     rex.log("warn", "rex-markdown: picker shows the first " .. PICK_LIMIT .. " of " .. #files .. " files") -- Lua reference, rex.log
   end
-  -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id or nil.
-  return rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
+  -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id, or nil and a reason.
+  local id, why = rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
+  if id == nil and why ~= nil and why ~= "cancelled" then
+    error("rex-markdown: the picker is unavailable (" .. tostring(why) .. "). Use md_open path=FILE instead.", 0)
+  end
+  return id
 end
 
 local function find_executable(binary, cfg)
@@ -841,17 +920,21 @@ local function read_system_clipboard(cfg)
   )
 end
 
-local function prune_pastes(dir)
+local function prune_pastes(dir, keep)
   local r = rex.exec({ "ls", "-1", dir }, { timeout = 5 })
   if r == nil or not r.ok then return end
   local names = {}
   for line in (r.stdout or ""):gmatch("[^\r\n]+") do
     names[#names + 1] = line
   end
-  for _, old in ipairs(M.files_to_prune(names, M.PASTE_MAX_FILES)) do
+  for _, old in ipairs(M.files_to_prune(names, M.PASTE_MAX_FILES, keep)) do
     os.remove(dir .. "/" .. old)
   end
 end
+
+-- Names handed out by this Lua state. test_path yields, so two pastes in the same second could
+-- otherwise both find the same name free and overwrite each other.
+local claimed_pastes = {}
 
 local function write_paste(text)
   local dir = M.paste_dir(home())
@@ -860,28 +943,42 @@ local function write_paste(text)
     error("rex-markdown: could not create paste directory " .. dir, 0)
   end
   local now = os.time()
-  local file = dir .. "/" .. M.paste_filename(now)
-  local suffix = 1
-  while test_path("-e", file) do
-    file = dir .. "/" .. M.paste_filename(now, suffix)
+  local file, suffix = dir .. "/" .. M.paste_filename(now), 0
+  while true do
+    if not claimed_pastes[file] then
+      claimed_pastes[file] = true -- before test_path yields
+      if not test_path("-e", file) then break end
+    end
     suffix = suffix + 1
+    file = dir .. "/" .. M.paste_filename(now, suffix)
   end
   local f, err = io.open(file, "w")
   if not f then
     error("rex-markdown: could not write paste file " .. file .. ": " .. tostring(err), 0)
   end
-  f:write(text)
-  if text:sub(-1) ~= "\n" then f:write("\n") end
-  f:close()
-  prune_pastes(dir)
+  -- A full disk may only show up when the buffer is flushed by close.
+  local written, write_err = f:write(text, text:sub(-1) ~= "\n" and "\n" or "")
+  local closed, close_err = f:close()
+  if not written or not closed then
+    os.remove(file)
+    error("rex-markdown: could not write paste file " .. file .. ": " .. tostring(write_err or close_err), 0)
+  end
+  prune_pastes(dir, M.basename(file))
   return file
+end
+
+-- new_layer defaults to the active window, which need not be the invoking pane's.
+local function window_of(block_id)
+  if block_id == nil then return nil end
+  local info = rex.session.describe_block{ block_id = block_id }
+  return info and info.block and info.block.window_id
 end
 
 local function open_file(ctx, file, only, opts)
   -- Any extension is allowed (a plan may be .txt or .markdown); only regular files are.
   local bad = check_file(file)
   if bad then error("rex-markdown: cannot read " .. file .. ": " .. bad, 0) end
-  local result = M.resolve(config, make_probe(config), {
+  local result = M.resolve(config, make_probe(config, M.dirname(file)), {
     file = file,
     has_font_family = mdfried_has_font_family(),
     only = only,
@@ -895,7 +992,7 @@ local function open_file(ctx, file, only, opts)
   local opened, err
   if placement == "panel" then
     opened, err = rex.session.new_layer{
-      session_id = ctx.session_id,
+      session_id = ctx.session_id, window_id = window_of(ctx.block_id),
       bounds = config.panel_bounds,
       focus = true,
       layout = rex.layout.block{
@@ -905,6 +1002,12 @@ local function open_file(ctx, file, only, opts)
     }
     if err ~= nil then error("rex-markdown: could not open a panel: " .. tostring(err), 0) end
   else
+    -- A zoomed pane hides every new split behind it. By window, not block: zoom_block{ block_id } also
+    -- moves the focus. Without a zoom this is a no-op.
+    local window_id = window_of(ctx.block_id)
+    if window_id ~= nil then
+      rex.session.zoom_block{ session_id = ctx.session_id, window_id = window_id, zoom = false }
+    end
     -- Lua reference, rex.session.new_split and rex.layout.block; Lua Scripts, "Example: Run Tests in a
     -- Split". `shell = "none"` starts `command` directly, so every path is absolute. `exit.on_completion
     -- = false` keeps the output after a one-shot renderer exits. `focus = false` leaves the invoking
@@ -1001,9 +1104,10 @@ local function register()
           confirm = "Render",
         }
         if val == nil then
-          local msg = (why == "cancelled" or why == nil)
-            and "rex-markdown: paste cancelled"
-            or ("rex-markdown: paste prompt unavailable (" .. tostring(why) .. ")")
+          if why ~= nil and why ~= "cancelled" then
+            error("rex-markdown: paste prompt unavailable (" .. tostring(why) .. "). Use md_paste text=... instead.", 0)
+          end
+          local msg = "rex-markdown: paste cancelled"
           rex.log("info", msg)
           return { cancelled = true, notice = msg }
         end

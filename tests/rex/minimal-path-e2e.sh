@@ -71,7 +71,8 @@ wait_for_pane() {
   local blk=$1 pattern=$2 secs=${3:-5}
   local i
   for i in $(seq 1 "$secs"); do
-    if rex block capture -s "$SESSION" -b "$blk" --unwrap --trim 2>/dev/null | grep -qF -- "$pattern"; then
+    # A here-string, not a pipe: under pipefail, grep -q can kill rex with SIGPIPE after a match.
+    if grep -qF -- "$pattern" <<< "$(rex block capture -s "$SESSION" -b "$blk" --unwrap --trim 2>/dev/null)"; then
       return 0
     fi
     sleep 0.5
@@ -108,7 +109,7 @@ if [[ -x "$HOME/.bun/bin/bun" ]]; then
     cap_plain=$(rex block capture -s "$SESSION" -b "$b_blk" --unwrap --trim 2>/dev/null)
     if echo "$cap_plain" | grep -qF "## Heading 2"; then
       bad "md_open renderer=bun left raw ## prefix" "$cap_plain"
-    elif ! rex block capture -s "$SESSION" -b "$b_blk" --format=vt --trim 2>/dev/null | grep -q $'\033\['; then
+    elif ! grep -q $'\033\[' <<< "$(rex block capture -s "$SESSION" -b "$b_blk" --format=vt --trim 2>/dev/null)"; then
       bad "md_open renderer=bun missing ANSI VT styling" "$cap_plain"
     else
       rex block send -s "$SESSION" -b "$b_blk" q >/dev/null 2>&1 || true
@@ -136,7 +137,7 @@ if [[ -x /opt/homebrew/bin/glow || -x /usr/local/bin/glow ]]; then
   if out=$(rex do -s "$SESSION" -b "$BLOCK" "$INIT" --action md_open "path=$SAMPLE" "renderer=glow" 2>"$SCRATCH/err.log") &&
      gblk=$(echo "$out" | jq -er '.block_id') &&
      wait_for_pane "$gblk" "Minimal PATH E2E" 5 &&
-     rex block capture -s "$SESSION" -b "$gblk" --format=vt --trim 2>/dev/null | grep -q $'\033\['; then
+     grep -q $'\033\[' <<< "$(rex block capture -s "$SESSION" -b "$gblk" --format=vt --trim 2>/dev/null)"; then
     ok "md_open renderer=glow rendered styled ANSI VT output in split pane"
   else
     bad "md_open renderer=glow VT check" "$out $(rex block capture -s "$SESSION" -b "${gblk:-}" --trim 2>&1)"
@@ -158,7 +159,8 @@ cat > "$BAT_STUBS/bat" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = "--version" ]; then echo "bat 0.24.0-stub"; exit 0; fi
 echo "BAT-STUB-RENDER:"
-exec /bin/cat "${@: -1}"
+for sample_arg in "$@"; do :; done
+exec /bin/cat "$sample_arg"
 SH
 chmod +x "$BAT_STUBS/bat"
 INIT_BAT="$SCRATCH/init-bat.lua"
