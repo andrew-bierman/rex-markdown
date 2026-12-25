@@ -56,7 +56,7 @@ jobs:
           tar -xJf watch.tar.xz -C rex-bin --strip-components=1 watchexec-2.8.0-x86_64-unknown-linux-gnu/watchexec
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.6
+          bun-version: 1.4.5
       - name: Exercise registered actions on an isolated Rex server
         timeout-minutes: 8
         run: scripts/e2e actions
