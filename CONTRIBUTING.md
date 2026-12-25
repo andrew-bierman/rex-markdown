@@ -15,3 +15,7 @@ Rex docs this uses:
 - [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui)
 - [Lua API](https://www.superlogical.com/rex/docs/reference/lua)
 - [Configuration File](https://www.superlogical.com/rex/docs/customize/config)
+
+# Releasing
+
+Bump `M.version` in [lua/rex-markdown/init.lua](lua/rex-markdown/init.lua) in a PR. After it merges and every workflow passes on `main`, the `release` job tags that commit `vX.Y.Z` and publishes a GitHub release with generated notes. It also starts the Pixel UI build for the tag. `install.sh` and Amber version ranges pick up the new tag, so merge a bump only when `main` is ready to ship.

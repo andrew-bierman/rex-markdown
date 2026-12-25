@@ -1,5 +1,7 @@
 # Release handoff
 
+Tags and GitHub releases are automatic: see [Releasing](../CONTRIBUTING.md#releasing). The steps below cover verification, install and recovery.
+
 The confirmed distribution channel is the private GitHub repository and a Rex plugin checkout. Use the verified `main` commit as the release identifier. The [Release checks workflow](../.github/workflows/release-checks.yml) runs the portable fixtures. The run operator owns confirmation of any additional distribution channel.
 
 1. The publisher opens the roadmap PR from the reviewable branch in the Go-live branch proof artifact. Give the run operator its URL, head SHA, review state and the `fixtures` job link. Confirm required checks and merge requirements against that exact head. Include the [contributor checks](../AGENTS.md) in review.
