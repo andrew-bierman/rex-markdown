@@ -83,7 +83,8 @@ export function App() {
       })
       .then((snap) => {
         if (cancelled) return;
-        setDoc(snap);
+        // The event stream may already have delivered a newer revision.
+        setDoc((prev) => (prev && prev.revision > snap.revision ? prev : snap));
         setError(null);
         if (snap.watching === false) {
           setSseStatus("static");
@@ -116,6 +117,7 @@ export function App() {
       try {
         const next = JSON.parse(event.data) as DocSnapshot;
         setDoc(next);
+        setError(null);
         setSseStatus(next.watching === false ? "static" : "live");
       } catch {
         // Ignore malformed event payloads

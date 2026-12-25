@@ -8,7 +8,7 @@ package.path = REX_MARKDOWN .. "/lua/?.lua;" .. REX_MARKDOWN .. "/lua/?/init.lua
 
 require("rex-markdown").setup{
   -- Every setting is optional. These are the defaults, except width and theme, which are unset.
-  -- renderers   = { "rdxt", "mddog", "mdfried", "glow", "mdcat", "bat", "cat" },
+  -- renderers   = { "bun", "glow", "mdfried", "mdcat", "bat", "cat" },
   -- auto_reload = true,
   -- glob        = "*.md",
   -- root        = nil,      -- directory the picker searches; default is the pane's working directory

@@ -257,9 +257,12 @@ if [ -n "$WX_DIR" ]; then
   make_init inj "require('rex-markdown').setup{ renderers = { 'glow' }, path_search = { $WXPATH } }"
   out=$(rexdo inj md_open path="$INJ/$EVIL")
   iblk=$(echo "$out" | block_from)
-  wait_for "$iblk" "FAKE-RENDERER" 10 >/dev/null
+  rendered=1
+  wait_for "$iblk" "FAKE-RENDERER" 10 >/dev/null || rendered=0
   sleep 2
-  if [ -n "$iblk" ] && [ ! -e "$INJ/PWNED" ] && [ ! -e "$INJ/PWNED2" ] && ls "$INJ" | grep -q '^PWNED' ; then
+  if [ "$rendered" -eq 0 ]; then
+    bad "shell injection: the hostile file never rendered, so nothing was checked" "$out"
+  elif [ -n "$iblk" ] && [ ! -e "$INJ/PWNED" ] && [ ! -e "$INJ/PWNED2" ] && ls "$INJ" | grep -q '^PWNED' ; then
     bad "shell injection: side-effect file appeared" "$(ls "$INJ")"
   elif [ -n "$iblk" ] && [ ! -e "$INJ/PWNED" ] && [ ! -e "$INJ/PWNED2" ] && [ ! -e "$SCRATCH/PWNED" ]; then
     ok "file name with space, ; and \$() runs no side-effect command"

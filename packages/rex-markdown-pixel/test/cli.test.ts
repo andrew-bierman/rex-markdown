@@ -225,4 +225,183 @@ describe("rex-markdown-pixel CLI", () => {
       await proc.exited;
     }
   });
+
+  // A stand-in for the installed GUI runtime: it records how it was started, then waits for a signal.
+  // The binary is copied out of this checkout, whose own node_modules would otherwise win.
+  function makeFakeRuntime(root: string): { env: Record<string, string>; record: string; binary: string } {
+    const binary = path.join(root, "bin", "rex-markdown-pixel");
+    fs.mkdirSync(path.dirname(binary));
+    for (const name of ["rex-markdown-pixel", "pixel-app.js"]) {
+      fs.copyFileSync(path.join(path.dirname(BINARY_PATH), name), path.join(root, "bin", name));
+    }
+    const pkg = path.join(root, "xdg", "rex-pixel", "node_modules", "@zenbu-labs", "pixel");
+    const record = path.join(root, "host.json");
+    fs.mkdirSync(path.join(pkg, "dist"), { recursive: true });
+    fs.mkdirSync(path.join(root, "home"), { recursive: true });
+    fs.writeFileSync(path.join(pkg, "dist", "bootstrap.js"), "");
+    fs.writeFileSync(
+      path.join(pkg, "dist", "bin.js"),
+      `const fs = require("node:fs");
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { fs.writeFileSync(${JSON.stringify(record)} + "." + s, ""); process.exit(0); });
+fs.writeFileSync(${JSON.stringify(record)} + ".tmp", JSON.stringify({ pid: process.pid, argv: process.argv }));
+fs.renameSync(${JSON.stringify(record)} + ".tmp", ${JSON.stringify(record)});
+if (process.env.HOST_EXIT) process.exit(Number(process.env.HOST_EXIT));
+setInterval(() => {}, 1000);
+`,
+    );
+    const env: Record<string, string> = {
+      PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      HOME: path.join(root, "home"),
+      XDG_DATA_HOME: path.join(root, "xdg"),
+      TMPDIR: root,
+    };
+    return { env, record, binary };
+  }
+
+  async function waitForFile(file: string): Promise<void> {
+    const deadline = Date.now() + 8_000;
+    while (!fs.existsSync(file)) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${file}`);
+      await Bun.sleep(25);
+    }
+  }
+
+  function isAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function withScratch(run: (root: string) => Promise<void>): () => Promise<void> {
+    return async () => {
+      fs.mkdirSync(CACHE_TMP, { recursive: true });
+      const root = fs.mkdtempSync(path.join(CACHE_TMP, "rxm-open-"));
+      try {
+        await run(root);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    };
+  }
+
+  test("compiled open and --version never run code beside the document", withScratch(async (root) => {
+    const { env, record, binary } = makeFakeRuntime(root);
+    const docs = path.join(root, "docs");
+    const marker = path.join(root, "RAN");
+    const plant = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "");\n`;
+    const planted = path.join(docs, "node_modules", "@zenbu-labs", "pixel", "dist");
+    const fromEnv = path.join(docs, "pkg", "dist");
+    for (const dir of [planted, fromEnv, path.join(docs, "dist")]) fs.mkdirSync(dir, { recursive: true });
+    for (const dir of [planted, fromEnv]) {
+      fs.writeFileSync(path.join(dir, "bin.js"), plant);
+      fs.writeFileSync(path.join(dir, "bootstrap.js"), plant);
+    }
+    fs.writeFileSync(path.join(docs, "dist", "pixel-app.js"), plant);
+    fs.writeFileSync(path.join(docs, "evil.js"), plant);
+    fs.writeFileSync(path.join(docs, "bunfig.toml"), 'preload = ["./evil.js"]\n');
+    fs.writeFileSync(path.join(docs, ".env"), `PIXEL_PACKAGE_DIR=${path.join(docs, "pkg")}\n`);
+    fs.writeFileSync(path.join(docs, "a.md"), "# a\n");
+
+    const version = Bun.spawn([binary, "--version"], { cwd: docs, env, stdout: "ignore", stderr: "ignore" });
+    expect(await version.exited).toBe(0);
+    expect(fs.existsSync(marker)).toBe(false);
+
+    const open = Bun.spawn([binary, "open", "a.md"], {
+      cwd: docs, env: { ...env, HOST_EXIT: "7" }, stdin: "ignore", stdout: "ignore", stderr: "pipe",
+    });
+    expect(await open.exited).toBe(7);
+    expect(fs.existsSync(marker)).toBe(false);
+    const host = JSON.parse(fs.readFileSync(record, "utf8")) as { argv: string[] };
+    expect(host.argv).toContain(path.join(path.dirname(binary), "pixel-app.js"));
+  }), 30_000);
+
+  test("signalling compiled open stops the viewer too", withScratch(async (root) => {
+    const { env, record, binary } = makeFakeRuntime(root);
+    fs.writeFileSync(path.join(root, "a.md"), "# a\n");
+    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+      fs.rmSync(record, { force: true });
+      const open = Bun.spawn([binary, "open", "a.md"], {
+        cwd: root, env, stdin: "ignore", stdout: "ignore", stderr: "pipe",
+      });
+      await waitForFile(record);
+      const { pid } = JSON.parse(fs.readFileSync(record, "utf8")) as { pid: number };
+      try {
+        open.kill(signal);
+        expect(await open.exited).toBe(code);
+        expect(fs.existsSync(`${record}.${signal}`)).toBe(true);
+        expect(isAlive(pid)).toBe(false);
+      } finally {
+        if (isAlive(pid)) process.kill(pid, "SIGKILL");
+      }
+    }
+  }), 30_000);
+
+  test("--version --require-runtime fails until the GUI runtime is installed", withScratch(async (root) => {
+    const { env } = makeFakeRuntime(root);
+    const pkg = path.join(env.XDG_DATA_HOME, "rex-pixel", "node_modules", "@zenbu-labs", "pixel");
+    const probe = async () => {
+      // PIXEL_PACKAGE_DIR keeps a runtime installed for this checkout or globally out of the answer.
+      const proc = Bun.spawn([BINARY_PATH, "--version", "--require-runtime"], {
+        env: { ...env, PIXEL_PACKAGE_DIR: pkg }, stdout: "ignore", stderr: "pipe",
+      });
+      const stderr = await new Response(proc.stderr).text();
+      return { code: await proc.exited, stderr };
+    };
+    const missing = await probe();
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("is not installed");
+
+    const dist = path.join(pkg, "electron", "dist");
+    const bin = process.platform === "darwin"
+      ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel")
+      : path.join(dist, "pixel");
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.writeFileSync(bin, "");
+    fs.writeFileSync(path.join(dist, ".zenbu-electron-sha256"), "");
+    expect((await probe()).code).toBe(0);
+  }), 30_000);
+
+  test("compiled serve puts --theme in the printed URL", withScratch(async (root) => {
+    fs.writeFileSync(path.join(root, "a.md"), "# a\n");
+    const proc = Bun.spawn([BINARY_PATH, "serve", "a.md", "--theme", "nord"], {
+      cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    try {
+      const { value } = await proc.stdout.getReader().read();
+      const info = JSON.parse(new TextDecoder().decode(value)) as { url: string };
+      expect(new URL(info.url).searchParams.get("themePreset")).toBe("nord");
+      expect((await fetch(info.url)).status).toBe(200);
+    } finally {
+      proc.kill("SIGTERM");
+      await proc.exited;
+    }
+  }), 15_000);
+
+  test("compiled setup explains a missing bun and rejects extra arguments", withScratch(async (root) => {
+    const run = async (...args: string[]) => {
+      const proc = Bun.spawn([BINARY_PATH, ...args], {
+        env: { PATH: root, HOME: root, XDG_DATA_HOME: path.join(root, "xdg") }, stdout: "ignore", stderr: "pipe",
+      });
+      const stderr = await new Response(proc.stderr).text();
+      return { code: await proc.exited, stderr };
+    };
+    const extra = await run("setup", "--dry-run");
+    expect(extra.code).toBe(1);
+    expect(extra.stderr).toContain("Unexpected argument: --dry-run");
+    expect(fs.existsSync(path.join(root, "xdg"))).toBe(false);
+
+    const noBun = await run("setup");
+    expect(noBun.code).toBe(1);
+    expect(noBun.stderr).toContain("could not run bun");
+  }), 15_000);
+
+  test("parseCliArgs accepts only decimal ports", () => {
+    expect(parseCliArgs(["serve", "a.md", "--port", "8080"]).port).toBe(8080);
+    for (const port of ["", " ", "0x1F90", "1e4", "-1", "65536"]) {
+      expect(() => parseCliArgs(["serve", "a.md", "--port", port])).toThrow("Invalid port");
+    }
+  });
 });

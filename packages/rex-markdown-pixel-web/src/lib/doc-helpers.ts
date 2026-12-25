@@ -17,7 +17,14 @@ export function resolveLocalAssetUrl(
   if (EXTERNAL_OR_SPECIAL_SCHEME.test(trimmed) || trimmed.startsWith("/api/")) {
     return trimmed;
   }
-  const normalized = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
+  // Markdown URLs are percent-encoded and may carry ?raw=true or a fragment; the server wants a path.
+  let normalized = trimmed.replace(/[?#].*$/, "");
+  try {
+    normalized = decodeURIComponent(normalized);
+  } catch {
+    // A literal % in the name; use it as written.
+  }
+  if (normalized.startsWith("./")) normalized = normalized.slice(2);
   const params = new URLSearchParams({ path: normalized });
   if (token) {
     params.set("token", token);

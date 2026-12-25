@@ -299,21 +299,25 @@ end
 
 -- Wrap a renderer command so the pane re-renders when the file changes. watchexec's own help
 -- advises watching the containing directory and filtering by file name, because some editors
--- replace the file on save. Watch the file directly when the filter would misinterpret its name.
+-- replace the file on save.
 -- `link_path` is the symlink that was opened, watched as well because it can be replaced.
 local function watch_wrapper(watchexec, watch_path, link_path)
-  local function unfilterable(base)
-    return base:find("[%*%?%[%]{}!]") or base:find("\\", 1, true) or base:find("%s$")
+  -- No escape makes watchexec accept a filter ending in a tab or newline.
+  local function unfilterable(name)
+    return name:match("%s*$"):find("[^ ]") ~= nil
   end
   local base = M.basename(watch_path)
   local argv = { watchexec }
   local function filter(name)
+    -- Filters use gitignore syntax: escape its wildcards, a leading # (comment) or ! (negation), and
+    -- trailing spaces, which it would otherwise drop.
+    local escaped = name:gsub("[\\%*%?%[%]{}]", "\\%0"):gsub("^[#!]", "\\%0")
+      :gsub(" +$", function(tail) return (tail:gsub(".", "\\%0")) end)
     -- An attached value avoids option and @argfile parsing of the basename.
     if name:find("^[-@]") then
-      argv[#argv + 1] = "--filter=" .. name
+      argv[#argv + 1] = "--filter=" .. escaped
     else
-      -- Filters use gitignore syntax, where a leading # starts a comment.
-      append(argv, { "-f", (name:gsub("^#", "\\#")) })
+      append(argv, { "-f", escaped })
     end
   end
   if unfilterable(base) then
@@ -321,10 +325,10 @@ local function watch_wrapper(watchexec, watch_path, link_path)
   else
     append(argv, { "-W", M.dirname(watch_path) })
     filter(base)
-    if link_path and not unfilterable(M.basename(link_path)) then
-      append(argv, { "-W", M.dirname(link_path) })
-      if M.basename(link_path) ~= base then filter(M.basename(link_path)) end
-    end
+  end
+  if link_path and not unfilterable(base) and not unfilterable(M.basename(link_path)) then
+    append(argv, { "-W", M.dirname(link_path) })
+    if M.basename(link_path) ~= base then filter(M.basename(link_path)) end
   end
   -- --shell=none: watchexec otherwise joins the command into one string and runs it through a shell,
   -- so a file name like `a;touch x.md` would execute. With none, each argv element is passed to
@@ -391,7 +395,9 @@ function M.resolve_pixel(cfg, probe, opts)
   if opts.auto_reload ~= nil then auto_reload = opts.auto_reload end
 
   local bin = (cfg and cfg.bin) or "rex-markdown-pixel"
-  local path, reason = probe({ binary = bin, probe_args = { "--version" } })
+  -- The binary installs without its GUI runtime. --require-runtime makes the probe fail then, so
+  -- `auto` can fall back; builds that predate the flag ignore it.
+  local path, reason = probe({ binary = bin, probe_args = { "--version", "--require-runtime" } })
   if not path then
     return {
       ok = false,
@@ -435,6 +441,50 @@ function M.resolve_placement(cfg, adapter, override)
     return "panel"
   end
   return "split"
+end
+
+-- Raise for a per-action renderer or placement that can never work, before anything is asked or written.
+function M.check_overrides(cfg, only, placement)
+  if only ~= nil and only ~= "pixel" and only ~= "auto" and only ~= "tui" and M.adapters[only] == nil then
+    error("rex-markdown: unknown renderer `" .. tostring(only) .. "`. Valid: " .. valid_names(), 0)
+  end
+  M.resolve_placement(cfg, nil, placement)
+end
+
+-- ripgrep argument lists whose common results are the files matching `glob`. `-g` is an override: a file
+-- it matches is listed even when .gitignore or the hidden-file rule excludes it. A file type obeys
+-- .gitignore, but matches base names only (so a glob with a directory part needs both listings) and
+-- still lists hidden files. The second result says whether the caller must drop those.
+function M.list_args(glob)
+  if glob:sub(1, 1) == "!" then return { { "-g", glob } }, false end
+  local name = glob:match("[^/]+$") or "*"
+  local _, opening = name:gsub("{", "")
+  local _, closing = name:gsub("}", "")
+  if opening ~= closing then name = "*" end -- the last slash was inside a {a/b,c} group
+  local lists = { { "--type-add", "rxm:" .. name, "-t", "rxm" } }
+  if glob:find("/", 1, true) then lists[2] = { "-g", glob } end
+  return lists, name:sub(1, 1) ~= "."
+end
+
+-- Build picker items for `files` under `dir`, stopping before either of Rex's limits on a prompt.
+function M.pick_items(dir, files, max_items, max_bytes)
+  local function json_size(text)
+    local _, quoted = text:gsub('[\\"]', "")
+    local _, control = text:gsub("%c", "")
+    return #text + quoted + 5 * control
+  end
+  local items, bytes = {}, 0
+  for i = 1, math.min(#files, max_items) do
+    local rel = files[i]
+    local parent = M.dirname(rel)
+    local item = { id = dir .. "/" .. rel, title = M.basename(rel), subtitle = parent ~= "." and parent or nil,
+                   icon = "document" }
+    -- 80 covers the keys and punctuation of one item.
+    bytes = bytes + json_size(item.id) + json_size(item.title) + json_size(item.subtitle or "") + 80
+    if bytes > max_bytes then break end
+    items[i] = item
+  end
+  return items
 end
 
 -- Choose a renderer.
@@ -643,9 +693,11 @@ end
 local TERMINAL = "com.superlogical.terminal"
 local SHELL = "com.superlogical.terminal.shell"
 local PICK_LIMIT = 2000 -- Custom UI, "Asking for a Choice": a pick takes at most 2,000 items
+local PICK_BYTES = 500000 -- and Rex refuses a prompt over 524,288 bytes of JSON
 
 local config = M.configure()
 local last_file = nil
+local last_unsaved = false -- the state file could not be written, so it names an older file
 local setup_prefix = nil
 
 local function home()
@@ -685,14 +737,6 @@ local function file_is_large(file)
   -- find -size +Nk is POSIX; rounds up to whole kilobytes.
   local r = rex.exec({ "find", "-H", file, "-maxdepth", "0", "-size", "+" .. MAX_FILE_KB .. "k", "-print" }, { timeout = 5 })
   return r ~= nil and r.ok == true and r.stdout ~= ""
-end
-
-local function read_first_line(path)
-  local f = io.open(path, "r")
-  if not f then return nil end
-  local line = f:read("*l")
-  f:close()
-  return line
 end
 
 function M.search_dirs(cfg, env_path, home_dir, env_opts)
@@ -790,17 +834,18 @@ end
 
 local function read_last()
   -- The state file wins over memory: `rex do init.lua --action` runs in another Lua state.
-  local line = read_first_line(state_dir() .. "/last")
-  if line and line ~= "" then last_file = line end
+  if last_unsaved then return last_file end
+  local f = io.open(state_dir() .. "/last", "r")
+  if not f then return last_file end
+  -- The whole file, not its first line: a file name may contain a newline.
+  local path = (f:read("*a") or ""):gsub("\n$", "")
+  f:close()
+  if path ~= "" then last_file = path end
   return last_file
 end
 
 local function remember(file)
-  last_file = file
-  if file:find("[\r\n]") then
-    rex.log("warn", "rex-markdown: not recording a file name that contains a newline") -- Lua reference, rex.log
-    return
-  end
+  last_file, last_unsaved = file, true
   -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
   local r = rex.exec({ "mkdir", "-p", state_dir() }, { timeout = 5 })
   local f = r and r.ok and io.open(state_dir() .. "/last", "w")
@@ -811,6 +856,7 @@ local function remember(file)
   end
   f:write(file, "\n")
   f:close()
+  last_unsaved = false
 end
 
 -- Directory relative paths resolve against: the `root` setting, then the working directory of the
@@ -847,6 +893,7 @@ local function absolute(path, ctx)
   if path:sub(1, 1) == "/" then return path end
   local base = pane_dir(ctx)
   if not base then error(NO_ROOT, 0) end
+  if not test_path("-d", base) then error("rex-markdown: directory does not exist: " .. base, 0) end
   return base .. "/" .. path
 end
 
@@ -864,23 +911,37 @@ local function list_markdown(ctx)
   local probe = make_probe(config, dir)
   local rg, why = probe({ binary = "rg", probe_args = { "--version" } })
   if not rg then error("rex-markdown: cannot list files without ripgrep: " .. tostring(why), 0) end
-  -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
-  -- still honours .gitignore, .ignore and hidden-file rules (see README).
-  -- Lua reference, rex.exec with `cwd`
-  local r = rex.exec({ rg, "--files", "--follow", "-0", "-g", config.glob }, { cwd = dir, timeout = 10 })
-  if r == nil or r.code == -1 or r.timed_out then
-    error("rex-markdown: listing files under " .. dir .. " failed or timed out (10s)", 0)
+  local function list(args)
+    -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
+    -- still honours .gitignore, .ignore and hidden-file rules (see README).
+    local argv = { rg, "--files", "--follow", "-0" }
+    append(argv, args)
+    -- Lua reference, rex.exec with `cwd`
+    local r = rex.exec(argv, { cwd = dir, timeout = 10 })
+    if r == nil or r.code == -1 or r.timed_out then
+      error("rex-markdown: listing files under " .. dir .. " failed or timed out (10s)", 0)
+    end
+    -- rg exits 1 when nothing matched and 2 on errors. One dangling symlink or unreadable directory is
+    -- an error too, and the rest of the list is still good.
+    if r.code ~= 0 and r.code ~= 1 then
+      local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+      if (r.stdout or "") == "" then error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0) end
+      rex.log("warn", "rex-markdown: some files under " .. dir .. " could not be listed: " .. first)
+    end
+    return r.stdout
   end
-  -- rg exits 1 when nothing matched and 2 on errors. One dangling symlink or unreadable directory is
-  -- an error too, and the rest of the list is still good.
-  if r.code ~= 0 and r.code ~= 1 then
-    local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-    if (r.stdout or "") == "" then error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0) end
-    rex.log("warn", "rex-markdown: some files under " .. dir .. " could not be listed: " .. first)
+  local lists, drop_hidden = M.list_args(config.glob)
+  local allowed
+  if lists[2] then
+    allowed = {}
+    for name in list(lists[2]):gmatch("[^%z]+") do allowed[name] = true end
   end
   local files, unusable = {}, 0
-  for name in r.stdout:gmatch("[^%z]+") do
-    if M.is_utf8(name) then files[#files + 1] = name else unusable = unusable + 1 end
+  for name in list(lists[1]):gmatch("[^%z]+") do
+    local hidden = drop_hidden and M.basename(name):sub(1, 1) == "."
+    if not hidden and (allowed == nil or allowed[name]) then
+      if M.is_utf8(name) then files[#files + 1] = name else unusable = unusable + 1 end
+    end
   end
   if unusable > 0 then
     rex.log("warn", "rex-markdown: skipped " .. unusable .. " file name(s) that are not valid UTF-8")
@@ -893,16 +954,11 @@ end
 
 local function pick_file(ctx)
   local dir, files = list_markdown(ctx)
-  local items = {}
-  for i = 1, math.min(#files, PICK_LIMIT) do
-    local rel = files[i]
-    items[i] = { id = dir .. "/" .. rel, title = M.basename(rel), subtitle = M.dirname(rel) ~= "." and M.dirname(rel) or nil,
-                 icon = "document" }
-  end
+  local items = M.pick_items(dir, files, PICK_LIMIT, PICK_BYTES)
   local title = "Open Markdown"
-  if #files > PICK_LIMIT then
-    title = "Open Markdown (first " .. PICK_LIMIT .. " of " .. #files .. "; narrow `glob` or `root`)"
-    rex.log("warn", "rex-markdown: picker shows the first " .. PICK_LIMIT .. " of " .. #files .. " files") -- Lua reference, rex.log
+  if #files > #items then
+    title = "Open Markdown (first " .. #items .. " of " .. #files .. "; narrow `glob` or `root`)"
+    rex.log("warn", "rex-markdown: picker shows the first " .. #items .. " of " .. #files .. " files") -- Lua reference, rex.log
   end
   -- Custom UI, rex.ui.pick: only inside an action's `run`; returns the chosen id, or nil and a reason.
   local id, why = rex.ui.pick{ title = title, placeholder = "Filter files", items = items }
@@ -975,7 +1031,6 @@ local function write_paste(text)
     os.remove(file)
     error("rex-markdown: could not write paste file " .. file .. ": " .. tostring(write_err or close_err), 0)
   end
-  prune_pastes(dir, M.basename(file))
   return file
 end
 
@@ -1062,6 +1117,7 @@ local function register()
     args = { path = "string?", renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
+      M.check_overrides(config, args.renderer, args.placement)
       local file
       if args.path ~= nil then
         file = absolute(args.path, ctx)
@@ -1080,6 +1136,7 @@ local function register()
     args = { renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
+      M.check_overrides(config, args.renderer, args.placement)
       local file = pick_file(ctx)
       if file == nil then return end
       return open_file(ctx, file, args.renderer, { placement = args.placement })
@@ -1093,6 +1150,7 @@ local function register()
     args = { renderer = "string?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
+      M.check_overrides(config, args.renderer, args.placement)
       local file = read_last()
       if not file then error("rex-markdown: no previous file. Run md_open or md_pick first.", 0) end
       return open_file(ctx, file, args.renderer, { placement = args.placement })
@@ -1106,6 +1164,7 @@ local function register()
     args = { text = "string?", renderer = "string?", prompt = "boolean?", placement = "string?" },
     run = function(ctx, args)
       refuse_remote(ctx)
+      M.check_overrides(config, args.renderer, args.placement)
       local text, source
       if args.text ~= nil then
         text, source = args.text, "arg"
@@ -1164,6 +1223,8 @@ local function register()
 
       local file = write_paste(text)
       local out = open_file(ctx, file, args.renderer, { auto_reload = false, placement = args.placement })
+      -- Only once the new snapshot is on screen, so a failure never costs an older one.
+      prune_pastes(M.dirname(file), M.basename(file))
       out.source = source
       return out
     end,

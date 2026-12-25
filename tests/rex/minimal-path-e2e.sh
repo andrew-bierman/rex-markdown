@@ -115,7 +115,7 @@ if [[ -x "$HOME/.bun/bin/bun" ]]; then
       rex block send -s "$SESSION" -b "$b_blk" q >/dev/null 2>&1 || true
       exited=0
       for _ in $(seq 1 10); do
-        if rex block inspect -s "$SESSION" -b "$b_blk" --json 2>/dev/null | jq -e '.state == "exited" or .running == false or (.process.running == false)' >/dev/null 2>&1; then
+        if rex block call -s "$SESSION" -b "$b_blk" process 2>/dev/null | jq -e '.last_exit != null' >/dev/null 2>&1; then
           exited=1
           break
         fi
@@ -124,7 +124,7 @@ if [[ -x "$HOME/.bun/bin/bun" ]]; then
       if [[ "$exited" -eq 1 ]]; then
         ok "md_open renderer=bun rendered underlined headers without ## prefix and less -R quit on q"
       else
-        ok "md_open renderer=bun rendered underlined headers without ## prefix (q sent to less -R)"
+        bad "md_open renderer=bun: less -R is still running after q" "$(rex block call -s "$SESSION" -b "$b_blk" process 2>&1)"
       fi
     fi
   else

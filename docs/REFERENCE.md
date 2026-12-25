@@ -4,12 +4,12 @@
 
 | Action | What it does |
 | --- | --- |
-| `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against `root`, or else the working directory of the program in the invoking pane. If neither is known, the action fails. `renderer=glow` forces one renderer for this call and never falls back. |
-| `md_pick` | Picker over the Markdown files under the current directory, plans and top-level files first. Takes `renderer=`. |
-| `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-markdown/last`, so it survives `rex config reload`. Takes `renderer=`. |
-| `md_paste` | Renders Markdown from `text=`, the system clipboard (`pbpaste` on macOS; `wl-paste`, `xclip`, or `xsel` on Linux), or an interactive input prompt (`prompt=true`, or automatically when the clipboard is empty). Writes a snapshot to `~/.cache/rex-markdown/pastes/paste-<timestamp>.md` (pruning older files past 20), updates `md_reopen` state, and opens it in a split without `watchexec`. Takes `text=`, `renderer=`, and `prompt=`. |
+| `md_open` | `rex do md_open path=docs/PLAN.md` opens that file. Without `path` it shows the picker. A relative path is resolved against `root`, or else the working directory of the program in the invoking pane. If neither is known, the action fails. `renderer=glow` forces one renderer for this call and never falls back. `placement=panel` or `placement=split` overrides where it opens. |
+| `md_pick` | Picker over the Markdown files under the current directory, plans and top-level files first. Takes `renderer=` and `placement=`. |
+| `md_reopen` | Opens the last file again. The name is kept in `~/.cache/rex-markdown/last`, so it survives `rex config reload`. Takes `renderer=` and `placement=`. |
+| `md_paste` | Renders Markdown from `text=`, the system clipboard (`pbpaste` on macOS; `wl-paste`, `xclip`, or `xsel` on Linux), or an interactive input prompt (`prompt=true`, or automatically when the clipboard is empty). Writes a snapshot to `~/.cache/rex-markdown/pastes/paste-<timestamp>.md` (pruning older files past 20), updates `md_reopen` state, and opens it in a split without `watchexec`. Takes `text=`, `renderer=`, `prompt=`, and `placement=`. |
 
-Each action opens a horizontal split to the right of the invoking pane at a 50% ratio and leaves focus where it was. Each call adds a split; `rex-markdown` does not replace or close an earlier one. The result of `rex do` names the renderer, whether reload is on, and every skipped renderer with its reason.
+By default each action opens a horizontal split to the right of the invoking pane at a 50% ratio and leaves focus where it was. The `pixel` renderer, or `placement=panel`, opens a focused floating panel instead. Each call adds a split or panel; `rex-markdown` does not replace or close an earlier one. The result of `rex do` names the renderer, whether reload is on, and every skipped renderer with its reason.
 
 Bind them if you like ([Keyboard Shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts)):
 
@@ -28,11 +28,17 @@ All settings are optional. `setup{}` rejects unknown keys and wrong types with a
 | --- | --- | --- |
 | `renderers` | `{ "bun", "glow", "mdfried", "mdcat", "bat", "cat" }` | Ordered chain. Your list replaces it. The first renderer that is installed and runs is used. `rdxt` and `mddog` are valid but opt-in, because neither was ever run here; add them to the list or force one with `renderer=NAME`. |
 | `auto_reload` | `true` | Re-render when the file changes. See [Reload](#reload). |
-| `glob` | `"*.md"` | Passed to `rg --files --follow -g` for the picker. Symlinked files are listed; `.gitignore`, `.ignore` and hidden files and directories are skipped (ripgrep defaults). The picker shows at most 2000 files and says so in its title when more match. |
+| `glob` | `"*.md"` | ripgrep glob for the picker (`rg --files --follow`). Symlinked files are listed; `.gitignore`, `.ignore` and hidden files and directories are skipped (ripgrep defaults); a glob whose file name starts with `.` lists hidden files. The picker shows at most 2000 files, fewer when their paths are very long, and says so in its title when more match. |
 | `root` | unset | Directory the picker searches. Default: the working directory of the program in the invoking pane, then the directory of the last opened file. There is no `$HOME` fallback: with none of those, the picker asks you to set `root`. Must be absolute or start with `~`. |
 | `width` | unset | Columns. Passed only to a renderer whose `--help` documents a width flag: `glow -w`, `mdcat --columns`, `bat --terminal-width`. `bun` wraps at this width too, or at the pane width when unset. Ignored by `rdxt`, `mddog` and `mdfried`. `width = 0` reaches `glow` only, where it means "no wrapping". |
-| `theme` | unset | Style name. Passed only to `glow -s` and `bat --theme`. `mdfried` reads its own config file. |
+| `theme` | unset | Style name. Passed only to `glow -s`, `bat --theme` and `pixel`. `mdfried` reads its own config file. |
 | `path_search` | `{}` | Extra directories searched first for renderer binaries. A leading `~` is expanded. |
+
+| `renderer` | `"tui"` | `"tui"` uses the `renderers` chain. `"pixel"` opens the `rex-markdown-pixel` GUI viewer and fails if it cannot start. `"auto"` tries `pixel`, then the chain. |
+| `bin` | unset | Path or name of the `rex-markdown-pixel` binary. A leading `~` is expanded. |
+| `transparent` | `true` | Transparent window for `pixel`. |
+| `placement` | `"auto"` | `"split"`, `"panel"`, or `"auto"`: a panel for `pixel` and a split for everything else. |
+| `panel_bounds` | `{ 0.1, 0.06, 0.8, 0.88 }` | Panel position and size as `{ x, y, w, h }` fractions of the window. |
 
 Binaries are found in `path_search`, `~/.local/share/mise/shims`, `~/.local/bin`, `~/.cargo/bin`, `~/.bun/bin`, the Rex server's `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`. The server's `PATH` usually lacks tools installed with mise, which is why the shims directory is searched explicitly.
 
@@ -57,7 +63,7 @@ Each binary that is found is run once with `--version` or `-V` before it is chos
 
 The watcher runs inside the pane command, never in Lua, because Rex actions stop after 30 seconds. Renderers with their own reload (`rdxt`, `mddog`, `mdfried`) use it. Other renderers use `watchexec`, which normally watches the file's directory and filters by filename so saves by rename trigger a refresh. Install it with `mise use -g watchexec`.
 
-When you open a symlink, `watchexec` watches its resolved target so edits to the target refresh the same pane. The link is watched too, so pointing it at another file also refreshes. The renderer, open result, and `md_reopen` use the link pathname you opened. If the host cannot resolve the target, the watcher uses the opened pathname.
+When you open a symlink, `watchexec` watches its resolved target so edits to the target refresh the same pane. The link is watched too, so pointing it at another file also refreshes once; reopen the file to follow later edits to the new target. The renderer, open result, and `md_reopen` use the link pathname you opened. If the host cannot resolve the target, the watcher uses the opened pathname.
 
 If `watchexec` is missing, the file still opens without reload and the notice says "reload is off" and why. Set `auto_reload = false` to skip the watcher on purpose.
 

@@ -300,6 +300,93 @@ def picker_survives_broken_links_and_odd_names():
 
 
 @test
+def reopen_opens_exactly_the_last_file():
+    configure(CAT)
+    root = workdir("reopen")
+    names = ("a.md", "b\nc.md", "z.md")
+    for name in names:
+        (root / name).write_text("# doc\n")
+    state = Path.home() / ".cache/rex-markdown/last"
+    with Session("reopen", root) as session:
+        for name in names[:2]:
+            session.do("md_open", f"path={root / name}")
+            assert session.do("md_reopen")["path"] == str(root / name), f"{name!r} was not reopened"
+        # An unwritable state file still names b\nc.md; the file opened last must win.
+        if os.geteuid() != 0:
+            state.chmod(0o400)
+            try:
+                session.do("md_open", f"path={root / 'z.md'}")
+                assert session.do("md_reopen")["path"] == str(root / "z.md"), "reopened an older file"
+            finally:
+                state.chmod(0o600)
+
+
+@test
+def rejected_paste_leaves_no_snapshot():
+    configure(CAT)
+    pastes = Path.home() / ".cache/rex-markdown/pastes"
+    with Session("bad-paste", workdir("bad-paste")) as session:
+        good = Path(session.do("md_paste", "text=# good")["path"])
+        before = sorted(pastes.iterdir())
+        session.refuse("md_paste", "text=# bad", "renderer=nope", expect="unknown renderer `nope`")
+        session.refuse("md_paste", "text=# bad", "placement=nope", expect="`placement` must be")
+        assert sorted(pastes.iterdir()) == before, "a rejected paste changed the snapshots"
+        assert session.do("md_reopen")["path"] == str(good)
+
+
+@test
+def deleted_working_directory_is_named_as_missing():
+    configure(CAT)
+    root = workdir("deleted")
+    with Session("deleted", root) as session:
+        root.rmdir()
+        session.refuse("md_open", "path=a.md", expect="directory does not exist")
+
+
+@test
+def picker_obeys_ignore_and_hidden_rules():
+    record = Path.home() / "picked"
+    prelude = f"""rex.ui.pick = function(spec)
+      local f = io.open("{record}", "w")
+      for _, item in ipairs(spec.items) do f:write(item.id, "\\n") end
+      f:close()
+      return nil, "cancelled"
+    end"""
+    root = workdir("ignored")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("secret.md\nbuild/\n*.tmp.md\n")
+    for name in ("top.md", "docs/plan.md", "docs/deep/x.md", "secret.md", "docs/x.tmp.md", ".hidden.md",
+                 "docs/.draft.md", ".dot/d.md", "build/b.md", "notes.txt"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("# doc\n")
+    cases = {
+        "*.md": ["docs/deep/x.md", "docs/plan.md", "top.md"],
+        "docs/**/*.md": ["docs/deep/x.md", "docs/plan.md"],
+        "/*.md": ["top.md"],
+        "{docs/deep,build}/*.md": ["docs/deep/x.md"],
+        "*.{md,txt}": ["docs/deep/x.md", "docs/plan.md", "notes.txt", "top.md"],
+        ".*.md": [".hidden.md", "docs/.draft.md"],
+    }
+    for glob, expected in cases.items():
+        configure(f'{CAT}, glob = "{glob}"', prelude=prelude)
+        with Session("ignored", root) as session:
+            rex("do", "-s", session.id, "md_pick")
+        listed = sorted(str(Path(line).relative_to(root)) for line in record.read_text().splitlines())
+        assert listed == expected, f"glob {glob}: {listed}"
+
+
+@test
+def large_file_lists_fit_in_rexs_prompt():
+    # The real rex.ui.pick: Rex checks the prompt's size before it looks for a client.
+    configure(CAT)
+    root = workdir("many")
+    for number in range(2100):
+        (root / f"{number:04d}-{'long-name-' * 15}.md").touch()
+    with Session("many", root) as session:
+        session.refuse("md_pick", expect="picker is unavailable (no_client)")
+
+
+@test
 def edits_reload_in_the_same_pane():
     watchexec = shutil.which("watchexec")
     assert watchexec, "watchexec is required on PATH"
@@ -330,18 +417,20 @@ def replacing_an_opened_symlink_reloads():
     configure(f'renderers = {{ "cat" }}, path_search = {{ "{Path(watchexec).resolve().parent}" }}')
     root = workdir("relink")
     (root / "docs").mkdir()
-    (root / "docs/old.md").write_text("# old target\n")
     (root / "docs/new.md").write_text("# new target\n")
-    link = root / "current.md"
-    link.symlink_to("docs/old.md")
-    with Session("relink", root) as session:
-        out = session.do("md_open", "path=current.md")
-        session.shows(out["block_id"], "# old target")
-        time.sleep(0.5)  # let the watcher settle
-        staged = root / "staged"
-        staged.symlink_to("docs/new.md")
-        staged.replace(link)
-        session.shows(out["block_id"], "# new target")
+    # Glob characters in either name must not stop the link from being watched.
+    for link_name, target_name in (("current.md", "old.md"), ("glob.md", "old[1].md"), ("link[1].md", "old.md")):
+        (root / "docs" / target_name).write_text("# old target\n")
+        link = root / link_name
+        link.symlink_to(f"docs/{target_name}")
+        with Session("relink", root) as session:
+            out = session.do("md_open", f"path={link_name}")
+            session.shows(out["block_id"], "# old target")
+            time.sleep(0.5)  # let the watcher settle
+            staged = root / "staged"
+            staged.symlink_to("docs/new.md")
+            staged.replace(link)
+            session.shows(out["block_id"], "# new target")
 
 
 @test

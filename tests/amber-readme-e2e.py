@@ -250,7 +250,14 @@ def test_amber_readme_snippet(repo_root: Path, root: Path, rex_bin: str):
     print("PASS rex-markdown README Amber snippet E2E (verbatim snippet, real Rex + Amber install, 4 actions)", flush=True)
 
 
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
+    # Without these a signal skips the finally blocks and leaves the server and its directory behind.
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, interrupted)
     repo_root = Path(__file__).resolve().parent.parent
     rex_bin = shutil.which("rex")
     if not rex_bin:

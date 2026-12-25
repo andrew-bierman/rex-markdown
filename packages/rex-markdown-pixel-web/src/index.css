@@ -32,6 +32,15 @@
   --warn: #fbbf24;
 }
 
+/* Names Streamdown's own utilities (bg-background, bg-muted, ...) expect; unset, its menus and
+   fullscreen overlays are see-through. */
+@theme inline {
+  --color-background: var(--bg);
+  --color-muted: var(--surface);
+  --color-muted-foreground: var(--text-muted);
+  --color-border: var(--border);
+}
+
 @layer base {
   * {
     border-color: var(--border);
@@ -69,6 +78,15 @@
   container-type: inline-size;
   max-width: 100%;
   overflow-x: clip;
+}
+
+html.transparent .md-shell {
+  background: transparent;
+}
+
+/* Keep a scrolled-to heading clear of the sticky header. */
+.rxm-prose [id] {
+  scroll-margin-top: 2.25rem;
 }
 
 .md-header-meta {

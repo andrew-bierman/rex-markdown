@@ -54,4 +54,25 @@ rc=0; err=$(REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" 2>&1 >
 [ "$rc" -ne 0 ] || fail "dirty checkout should exit non-zero"
 case "$err" in *"$P2"*"local changes"*) ;; *) fail "dirty checkout error unclear: $err" ;; esac
 grep -q '^local edit$' "$f" || fail "local change was lost"
+
+# (d) committing that change, as the error advises, must leave the commit reachable after the update.
+git -C "$P2" -c user.name=t -c user.email=t@example.com commit -qam "local commit"
+mine=$(git -C "$P2" rev-parse HEAD)
+REPO_URL="$UP" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" >/dev/null 2>&1 || fail "update after a local commit failed"
+[ "$(git -C "$P2" describe --tags --exact-match HEAD)" = "v10.0.0" ] || fail "update after a local commit did not move HEAD"
+[ -n "$(git -C "$P2" for-each-ref --contains "$mine")" ] || fail "the local commit is no longer reachable"
+
+# (e) a different REPO_URL must not silently reinstall from the old origin.
+rc=0; err=$(REPO_URL="$ROOT" REX_CONFIG_DIR="$CFG2" bash "$ROOT/install.sh" 2>&1 >/dev/null) || rc=$?
+[ "$rc" -ne 0 ] || fail "a changed REPO_URL was ignored"
+case "$err" in *"$UP"*"$ROOT"*) ;; *) fail "REPO_URL mismatch error unclear: $err" ;; esac
+
+# (f) XDG_CONFIG_HOME is where Rex reads init.lua.
+out=$(XDG_CONFIG_HOME="$CFG/xdg" REX_CONFIG_DIR='' REPO_URL="$UP" bash "$ROOT/install.sh")
+[ -d "$CFG/xdg/rex/plugins/rex-markdown/.git" ] || fail "XDG_CONFIG_HOME ignored"
+case "$out" in *"$CFG/xdg/rex/init.lua"*) ;; *) fail "snippet names the wrong init.lua" ;; esac
+
+# (g) a relative directory with a quote in its name still prints a snippet that loads from anywhere.
+snippet=$(cd "$CFG" && REX_CONFIG_DIR='re"l' REPO_URL="$UP" bash "$ROOT/install.sh" 2>/dev/null | grep '^local REX_MARKDOWN')
+[ "$snippet" = "local REX_MARKDOWN = \"$CFG/re\\\"l/plugins/rex-markdown\"" ] || fail "unusable snippet: $snippet"
 echo "INSTALL_SH_OK"
