@@ -95,14 +95,12 @@ else
   bad "md_open path=..." "$out"
 fi
 if [ -n "$WX_DIR" ]; then
-  # A fast redraw can erase the first renderer output. Inspect its actual argv
-  # and verify live rendering through the edits below.
   printf '%s\0' glow "$SAMPLE" > "$SCRATCH/expected.argv"
   for i in $(seq 1 100); do
     [ -s "$HOME/.cache/rex-markdown/renderer.argv" ] && break
     sleep 0.1
   done
-  wait_for "$blk" "[Running: $STUBS/glow $SAMPLE]" 10 && cmp -s "$SCRATCH/expected.argv" "$HOME/.cache/rex-markdown/renderer.argv" \
+  wait_for "$blk" "FAKE-RENDERER name=glow argv=$SAMPLE" 10 && cmp -s "$SCRATCH/expected.argv" "$HOME/.cache/rex-markdown/renderer.argv" \
     && ok "pane shows watchexec running the stub glow on the file, without the pager flag" \
     || bad "pane argv under watchexec" "$(capture "$blk")"
 else

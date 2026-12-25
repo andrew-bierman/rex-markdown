@@ -49,7 +49,9 @@ under a stock Lua 5.1. The bottom half registers the actions and is the only cod
   according to their sources) or the whole command wrapped in `watchexec`.
 - **`watchexec` watches the directory, not the file.** Its own help advises this because some editors replace
   the file on save, which a single-file watch can miss. The wrapper is
-  `watchexec -W DIR -f NAME --ignore-nothing -c -r -- RENDERER ARGS FILE`. `--ignore-nothing` keeps files in
+  `watchexec -W DIR -f NAME --shell=none --ignore-nothing -q -r -- /bin/sh -c 'CLEAR; exec "$@"' sh RENDERER ARGS FILE`.
+  The command clears the screen itself because `watchexec -c` (2.8.0) can write its clear sequence after a
+  fast renderer has printed, which leaves the pane blank after a save. `--ignore-nothing` keeps files in
   gitignored directories reloading. A file name containing glob characters falls back to `-w FILE`.
   Confirmed: appending to a file, and replacing it by rename, both re-render within 10 seconds.
 - **`glow` is a pager only when nothing watches it.** Under `watchexec` it runs as `glow FILE` so the restart

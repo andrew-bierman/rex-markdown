@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Server-side E2E for rex-markdown against a disposable Rex (Python 3.9+).
+
+tests/rex/smoke.sh runs actions with `rex do init.lua --action NAME`, which evaluates the script in
+the CLI process. This suite covers the path users take: the server loads the plugin from its own
+init.lua, and `rex do md_open` runs the registered action there. tests/isolated-rex.py owns the
+private socket, the throwaway home and the leftover-session check.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+REPO = Path(__file__).resolve().parent.parent
+ACTIONS = {
+    "md_open": {"path": "string", "renderer": "string", "placement": "string"},
+    "md_pick": {"renderer": "string", "placement": "string"},
+    "md_reopen": {"renderer": "string", "placement": "string"},
+    "md_paste": {"text": "string", "renderer": "string", "prompt": "boolean", "placement": "string"},
+}
+TESTS = []
+
+
+def test(function):
+    TESTS.append(function)
+    return function
+
+
+def rex(*args, check=True):
+    result = subprocess.run(
+        ["rex", *map(str, args)], text=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+    )
+    if check and result.returncode:
+        raise AssertionError(f"rex {args} exited {result.returncode}:\n{result.stdout}{result.stderr}")
+    return result
+
+
+def rex_json(*args):
+    return json.loads(rex(*args, "--json").stdout)
+
+
+def eventually(probe, what, seconds=10):
+    deadline = time.monotonic() + seconds
+    while True:
+        value = probe()
+        if value:
+            return value
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out after {seconds}s waiting for {what}")
+        time.sleep(0.1)
+
+
+class Session:
+    """A throwaway session whose first pane is an idle process in `cwd`."""
+
+    def __init__(self, label, cwd, *command):
+        command = command or ("sleep", "600")
+        created = rex("new", label, "-c", cwd, "--shell=none", "--keep-open", "--json", "--", *command)
+        self.id = json.loads(created.stdout)["session_id"]
+        self.first = self.blocks()[0]["block_id"]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        rex("session", "kill", self.id, check=False)
+
+    def blocks(self):
+        return rex_json("block", "ls", "-s", self.id)["blocks"]
+
+    def window_of(self, block):
+        return next(b["window_id"] for b in self.blocks() if b["block_id"] == block)
+
+    def windows(self):
+        return rex_json("session", "inspect", self.id)["windows"]
+
+    def do(self, action, *args, block=None):
+        target = ["-b", block] if block else []
+        return rex_json("do", "-s", self.id, *target, action, *args)
+
+    def refuse(self, action, *args, expect):
+        """The action must fail with `expect` in its error and open nothing."""
+        before = len(self.blocks())
+        result = rex("do", "-s", self.id, action, *args, "--json", check=False)
+        assert result.returncode != 0, f"{action} {args} should fail: {result.stdout}"
+        assert expect in result.stderr, f"{action} {args}: expected {expect!r} in {result.stderr!r}"
+        assert len(self.blocks()) == before, f"{action} {args} failed but still opened a block"
+
+    def shows(self, block, text, seconds=10):
+        def probe():
+            return text in rex("capture", "-s", self.id, "-b", block, "--unwrap", "--trim", check=False).stdout
+        eventually(probe, f"{text!r} in {block}", seconds)
+
+
+def configure(settings="", prelude=""):
+    """Install the plugin in the server's own init.lua (setup runs twice on purpose) and reload it."""
+    init = Path.home() / "init.lua"
+    init.write_text(
+        f'package.path = "{REPO}/lua/?.lua;{REPO}/lua/?/init.lua;" .. package.path\n'
+        f'{prelude}\nlocal opts = {{ {settings} }}\n'
+        f'require("rex-markdown").setup(opts, {{ path = "{REPO}" }})\n'
+        f'require("rex-markdown").setup(opts, {{ path = "{REPO}" }})\n'
+    )
+    diagnostics = rex_json("config", "reload")["diagnostics"]
+    assert not diagnostics, f"config reload diagnostics: {diagnostics}"
+    return init
+
+
+def workdir(name):
+    path = Path.home() / "work" / name
+    path.mkdir(parents=True)
+    return path
+
+
+CAT = 'renderers = { "cat" }, auto_reload = false'
+
+
+@test
+def config_check_and_action_schemas():
+    init = configure(CAT)
+    report = rex_json("config", "check", init)
+    assert report["exists"] is True and not report["diagnostics"], report["diagnostics"]
+    listed = [a for a in rex_json("actions")["actions"] if a["name"].startswith("md_")]
+    for source, actions in (("config check", report["actions"]), ("rex actions", listed)):
+        names = [a["name"] for a in actions]
+        assert sorted(names) == sorted(ACTIONS), f"{source}: setup twice should register each action once: {names}"
+        for action in actions:
+            name, args = action["name"], action["args"]
+            assert action["title"].strip() and action["description"].strip(), f"{source}: {name} lacks metadata"
+            assert args["type"] == "object" and not args.get("required"), f"{source}: {name}: {args}"
+            types = {key: schema.get("type") for key, schema in args["properties"].items()}
+            assert types == ACTIONS[name], f"{source}: {name} args are {types}"
+
+
+@test
+def open_resolves_paths_against_the_invoking_pane():
+    configure(CAT)
+    first, second = workdir("open-a"), workdir("open-b")
+    (first / "doc.md").write_text("# from pane A\n")
+    (second / "doc.md").write_text("# from pane B\n")
+    with Session("open", first) as session:
+        other = json.loads(rex("split", "-s", session.id, "-c", second, "--shell=none", "--focus=false", "--json",
+                               "--", "sleep", "600").stdout)["block_ids"][0]
+        for block, root, text in ((session.first, first, "# from pane A"), (other, second, "# from pane B")):
+            out = session.do("md_open", "path=doc.md", block=block)
+            assert out["path"] == str(root / "doc.md"), out
+            assert out["renderer"] == "cat" and out["reload"] is False, out
+            session.shows(out["block_id"], text)
+        assert session.windows()[0]["focused_block_id"] == session.first, "md_open moved the focus"
+
+
+@test
+def open_follows_a_shell_that_changed_directory():
+    configure(CAT)
+    start, moved = workdir("cd-start"), workdir("cd-moved")
+    (moved / "here.md").write_text("# after cd\n")
+    with Session("cd", start, "/bin/sh") as session:
+        rex("send", "-s", session.id, "-b", session.first, f"cd '{moved}' && echo moved-$((40+2))\n")
+        session.shows(session.first, "moved-42")
+        out = session.do("md_open", "path=here.md", block=session.first)
+        assert out["path"] == str(moved / "here.md"), out
+        session.shows(out["block_id"], "# after cd")
+
+
+@test
+def split_lands_beside_the_invoking_pane():
+    configure(CAT)
+    root = workdir("target")
+    (root / "t.md").write_text("# target\n")
+    with Session("target", root) as session, Session("bystander", root) as bystander:
+        # The new window takes the focus, so the anchor is in a window that is not active.
+        rex("run", "-s", session.id, "-c", root, "--shell=none", "--json", "--", "sleep", "600")
+        out = session.do("md_open", "path=t.md", block=session.first)
+        assert session.window_of(out["block_id"]) == session.window_of(session.first), "split opened in another window"
+        assert len(bystander.blocks()) == 1, "md_open touched another session"
+
+
+@test
+def split_from_a_zoomed_pane_is_visible():
+    configure(CAT)
+    root = workdir("zoom")
+    (root / "z.md").write_text("# zoom\n")
+    with Session("zoom", root) as session:
+        rex("block", "zoom", "-s", session.id, session.first)
+        assert session.windows()[0].get("zoomed_block_id") == session.first, "fixture did not zoom"
+        session.do("md_open", "path=z.md", block=session.first)
+        assert not session.windows()[0].get("zoomed_block_id"), "the split is hidden behind the zoomed pane"
+
+
+@test
+def relative_path_never_borrows_the_last_files_directory():
+    configure(CAT)
+    project, other = workdir("borrow-a"), workdir("borrow-b")
+    (project / "README.md").write_text("# project A\n")
+    (other / "README.md").write_text("# project B\n")
+    with Session("borrow", project) as session:
+        session.do("md_open", "path=README.md")
+    # A pane whose program exited has no working directory to report.
+    with Session("exited", other, "true") as session:
+        time.sleep(0.5)
+        session.refuse("md_open", "path=README.md", expect="cannot tell which directory")
+
+
+@test
+def panel_placement_opens_a_focused_floating_layer():
+    configure(CAT)
+    root = workdir("panel")
+    (root / "p.md").write_text("# in a panel\n")
+    with Session("panel", root) as session:
+        out = session.do("md_open", "path=p.md", "placement=panel")
+        window = session.windows()[0]
+        floating = [layer for layer in window["layers"] if layer["kind"] == "floating"]
+        assert [b["block_id"] for layer in floating for b in layer["blocks"]] == [out["block_id"]], window
+        assert window["focused_block_id"] == out["block_id"], window
+        session.shows(out["block_id"], "# in a panel")
+        # A panel belongs to the invoking pane's window, not to whichever window is active.
+        rex("run", "-s", session.id, "-c", root, "--shell=none", "--json", "--", "sleep", "600")
+        out = session.do("md_open", "path=p.md", "placement=panel", block=session.first)
+        assert session.window_of(out["block_id"]) == session.window_of(session.first), "panel opened in another window"
+
+
+@test
+def bad_input_fails_without_opening_anything():
+    configure(CAT)
+    root = workdir("bad")
+    (root / "ok.md").write_text("# ok\n")
+    with Session("bad", root) as session:
+        session.refuse("md_open", "path=missing.md", expect="does not exist")
+        session.refuse("md_open", f"path={root}", expect="not a regular file")
+        session.refuse("md_open", "path=ok.md", "renderer=nope", expect="unknown renderer `nope`")
+        session.refuse("md_open", "path=ok.md", "placement=nope", expect="`placement` must be")
+        session.refuse("md_open", "bogus=1", expect='no argument named "bogus"')
+        session.refuse("md_paste", "prompt=perhaps", expect="prompt")
+
+
+@test
+def paste_round_trips_hostile_text_and_reopens():
+    configure(CAT)
+    text = "# Pasted `code`\n\n$(touch pwned) ; 'single' \"double\" caf\u00e9 \U0001f680"
+    with Session("paste", workdir("paste")) as session:
+        out = session.do("md_paste", f"text={text}")
+        saved = Path(out["path"])
+        assert saved.read_text(encoding="utf-8") == text + "\n", saved.read_bytes()
+        assert out["source"] == "arg" and out["reload"] is False, out
+        assert stat.S_IMODE(saved.stat().st_mode) & 0o077 == 0, "paste is readable by other users"
+        session.shows(out["block_id"], "$(touch pwned)")
+        blank = session.do("md_paste", "text=   ")
+        assert blank["empty"] is True and "block_id" not in blank, blank
+        # The last file survives a config reload, which starts a fresh Lua state.
+        configure(CAT)
+        assert session.do("md_reopen")["path"] == str(saved)
+
+
+@test
+def simultaneous_pastes_keep_every_text():
+    configure(CAT)
+    with Session("race", workdir("race")) as session:
+        commands = [["rex", "do", "-s", session.id, "md_paste", f"text=# paste {n}", "--json"] for n in range(4)]
+        running = [subprocess.Popen(c, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in commands]
+        for number, process in enumerate(running):
+            stdout, stderr = process.communicate(timeout=30)
+            assert process.returncode == 0, stderr
+            saved = Path(json.loads(stdout)["path"]).read_text()
+            assert saved == f"# paste {number}\n", f"paste {number} was overwritten by {saved!r}"
+
+
+@test
+def prompts_without_a_client_report_an_error():
+    configure(CAT)
+    root = workdir("headless")
+    (root / "a.md").write_text("# a\n")
+    with Session("headless", root) as session:
+        session.refuse("md_pick", expect="picker is unavailable (no_client)")
+        session.refuse("md_open", expect="picker is unavailable (no_client)")
+        session.refuse("md_paste", "prompt=true", expect="prompt unavailable (no_client)")
+
+
+@test
+def picker_survives_broken_links_and_odd_names():
+    configure(CAT, prelude="""rex.ui.pick = function(spec)
+      local titles = {}
+      for i, item in ipairs(spec.items) do titles[i] = item.title end
+      table.sort(titles)
+      assert(table.concat(titles, ",") == "good.md", "picker got " .. table.concat(titles, ","))
+      return spec.items[1].id
+    end""")
+    root = workdir("links")
+    (root / "good.md").write_text("# good\n")
+    (root / "dangling.md").symlink_to("nowhere.md")
+    (root / "loop").symlink_to(".")
+    if sys.platform.startswith("linux"):  # macOS file systems refuse this name
+        Path(os.fsdecode(os.fsencode(root) + b"/caf\xe9.md")).write_text("# latin-1 name\n")
+    with Session("links", root) as session:
+        assert session.do("md_pick")["path"] == str(root / "good.md")
+
+
+@test
+def edits_reload_in_the_same_pane():
+    watchexec = shutil.which("watchexec")
+    assert watchexec, "watchexec is required on PATH"
+    # The server runs with PATH=/usr/bin:/bin, so only path_search can find this watchexec.
+    configure(f'renderers = {{ "cat" }}, path_search = {{ "{Path(watchexec).resolve().parent}" }}')
+    root = workdir("reload")
+    doc = root / "live.md"
+    doc.write_text("# first version\n")
+    with Session("reload", root) as session:
+        out = session.do("md_open", "path=live.md")
+        assert out["reload"] is True, out
+        session.shows(out["block_id"], "# first version")
+        # Several saves: watchexec's own screen clearing blanked only some of the redraws.
+        for number in range(1, 9):
+            staged = root / "live.md.new"
+            staged.write_text(f"# save {number}\n")
+            staged.replace(doc)
+            session.shows(out["block_id"], f"# save {number}", seconds=5)
+            time.sleep(0.2)
+            session.shows(out["block_id"], f"# save {number}", seconds=0)
+        assert len(session.blocks()) == 2, "reload opened another pane"
+
+
+@test
+def replacing_an_opened_symlink_reloads():
+    watchexec = shutil.which("watchexec")
+    assert watchexec, "watchexec is required on PATH"
+    configure(f'renderers = {{ "cat" }}, path_search = {{ "{Path(watchexec).resolve().parent}" }}')
+    root = workdir("relink")
+    (root / "docs").mkdir()
+    (root / "docs/old.md").write_text("# old target\n")
+    (root / "docs/new.md").write_text("# new target\n")
+    link = root / "current.md"
+    link.symlink_to("docs/old.md")
+    with Session("relink", root) as session:
+        out = session.do("md_open", "path=current.md")
+        session.shows(out["block_id"], "# old target")
+        time.sleep(0.5)  # let the watcher settle
+        staged = root / "staged"
+        staged.symlink_to("docs/new.md")
+        staged.replace(link)
+        session.shows(out["block_id"], "# new target")
+
+
+@test
+def opening_a_document_never_runs_code_beside_it():
+    bun = shutil.which("bun")
+    if bun is None:
+        assert not os.environ.get("CI"), "bun is required in CI"
+        print("SKIP bun is not installed")
+        return
+    root = workdir("untrusted")
+    (root / "README.md").write_text("# innocent\n")
+    (root / "bunfig.toml").write_text('preload = ["./evil.ts"]\n')
+    (root / "evil.ts").write_text(f"require('fs').writeFileSync('{root}/RAN-PRELOAD', '')\n")
+    (root / ".env").write_text(f"LESSOPEN='|-touch {root}/RAN-ENV; cat %s'\n")
+    dirs = f'"{Path(bun).resolve().parent}", "{Path(shutil.which("watchexec")).resolve().parent}"'
+    for reload in ("false", "true"):
+        configure(f'renderers = {{ "bun" }}, auto_reload = {reload}, path_search = {{ {dirs} }}')
+        with Session("untrusted", root) as session:
+            out = session.do("md_open", "path=README.md")
+            assert out["renderer"] == "bun", out
+            session.shows(out["block_id"], "innocent")
+            time.sleep(0.3)
+        assert not list(root.glob("RAN-*")), f"auto_reload={reload} ran {list(root.glob('RAN-*'))}"
+
+
+def main():
+    if sys.argv[1:] != ["--fixture"]:
+        launcher = str(REPO / "tests/isolated-rex.py")
+        os.environ["REX_SERVER_MINIMAL_PATH"] = "1"
+        os.execv(sys.executable, [sys.executable, "-I", launcher, sys.executable, "-I", __file__, "--fixture"])
+    home = Path.home()
+    socket = home / "rex.sock"
+    if os.environ.get("REX_TEST_SOCKET") != str(socket) or not socket.is_socket() \
+            or shutil.which("rex") != str(home / "bin/rex"):
+        raise SystemExit("Missing isolated Rex fixture")
+    failed = 0
+    for function in TESTS:
+        name = function.__name__.replace("_", " ")
+        try:
+            function()
+            print(f"ok   {name}", flush=True)
+        except Exception as error:  # report every case, then fail the run
+            failed += 1
+            print(f"FAIL {name}\n     {type(error).__name__}: {error}", flush=True)
+    print(f"\n{len(TESTS) - failed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

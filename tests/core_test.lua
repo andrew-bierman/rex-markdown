@@ -123,7 +123,7 @@ test("glow with reload runs under watchexec and without the pager flag", functio
   local cfg = M.configure({ renderers = { "glow" } })
   local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
   eq(r.argv, { "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--shell=none",
-    "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
+    "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", FILE })
   eq(r.reload, true)
 end)
 
@@ -138,7 +138,7 @@ test("watchexec watches the resolved target and the renderer reads the opened pa
     end,
   })
   eq(r.argv, { "/bin/watchexec", "-W", "/work/my docs", "-f", "source file.md", "--shell=none",
-    "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
+    "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", file })
 end)
 
 test("failed target resolution watches the opened path", function()
@@ -163,7 +163,7 @@ test("target basenames starting with - or @ use an attached watchexec filter val
       resolve_watch_path = function() return "/work/target/" .. name end,
     })
     eq(r.argv, { "/bin/watchexec", "-W", "/work/target", "--filter=" .. name, "--shell=none",
-      "--ignore-nothing", "-c", "-r", "--", "/bin/glow", FILE })
+      "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", FILE })
   end
 end)
 
@@ -174,7 +174,7 @@ test("watchexec watches resolved target names with filter syntax directly", func
       file = FILE,
       resolve_watch_path = function() return target end,
     })
-    eq(r.argv, { "/bin/watchexec", "-w", target, "--shell=none", "--ignore-nothing", "-c", "-r", "--",
+    eq(r.argv, { "/bin/watchexec", "-w", target, "--shell=none", "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh",
       "/bin/glow", FILE })
   end
 end)
@@ -307,7 +307,7 @@ end)
 test("a file name with glob characters is watched directly instead of through a filter", function()
   local file = "/work/notes[1].md"
   local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), { file = file })
-  eq(r.argv, { "/bin/watchexec", "-w", file, "--shell=none", "--ignore-nothing", "-c", "-r", "--", "/bin/glow", file })
+  eq(r.argv, { "/bin/watchexec", "-w", file, "--shell=none", "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", file })
 end)
 
 test("the notice names the renderer, reload state and every skip", function()
@@ -471,7 +471,7 @@ test("read_clipboard falls through failing wl-paste to xclip on Linux", function
       return { ok = true, stdout = "# From X11", stderr = "", code = 0 }
     end
   )
-  eq(calls[1], { "/usr/bin/wl-paste", "--no-newline" })
+  eq(calls[1], { "/usr/bin/wl-paste", "--no-newline", "--type", "text" })
   eq(calls[2], { "/usr/bin/xclip", "-o", "-selection", "clipboard" })
   eq(text, "# From X11")
   eq(tool, "xclip")
@@ -520,9 +520,8 @@ test("bun with reload runs under watchexec with stdout Bun.markdown.ansi script"
   eq(r.reload_via, "watchexec")
   eq(r.argv, {
     "/bin/watchexec", "-W", "/work/docs", "-f", "PLAN.md", "--shell=none",
-    "--ignore-nothing", "-c", "-r", "--", "/bin/bun",
-    "-e", "process.stdout.write(Bun.markdown.ansi(await Bun.file(process.argv[1]).text()))",
-    FILE,
+    "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/bun",
+    "--config=/dev/null", "--env-file=/dev/null", "-e", M.adapters.bun.watch_flags[2], FILE,
   })
 end)
 
@@ -533,9 +532,11 @@ test("bun without reload or watchexec runs via less -R pager when present and st
   eq(r.adapter, "bun")
   eq(r.reload, false)
   eq(r.argv[1], "/bin/bun")
-  eq(r.argv[2], "-e")
-  assert(r.argv[3]:find('Bun.which("less")', 1, true) and r.argv[3]:find("-R", 1, true) and r.argv[3]:find("process.stdout.write(out)", 1, true), r.argv[3])
-  eq(r.argv[4], FILE)
+  eq({ r.argv[2], r.argv[3], r.argv[4] }, { "--config=/dev/null", "--env-file=/dev/null", "-e" })
+  assert(r.argv[5]:find('Bun.which("less")', 1, true) and r.argv[5]:find("-R", 1, true) and r.argv[5]:find("process.stdout.write(out)", 1, true), r.argv[5])
+  eq(r.argv[6], FILE)
+  local wide = M.resolve(M.configure({ renderers = { "bun" }, auto_reload = false, width = 100 }), probe_from(ALL), { file = FILE })
+  eq({ wide.argv[6], wide.argv[7] }, { "100", FILE })
 
   local no_wx = M.resolve(M.configure({ renderers = { "bun" } }), probe_from(without(ALL, "watchexec")), { file = FILE })
   assert(no_wx.ok)
@@ -733,6 +734,30 @@ test("resolve_placement chooses panel or split from config, adapter, and overrid
   -- Invalid override raises
   raises(function() M.resolve_placement(auto_cfg, "pixel", "bogus") end, "placement")
   raises(function() M.resolve_placement(auto_cfg, "pixel", 42) end, "placement")
+end)
+
+test("an opened symlink is watched beside its target, and a leading # is escaped", function()
+  local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), {
+    file = "/work/links/a.md", resolve_watch_path = function() return "/work/docs/#b.md", true end,
+  })
+  local watch = {}
+  for i = 2, 9 do watch[#watch + 1] = r.argv[i] end
+  eq(watch, { "-W", "/work/docs", "-f", "\\#b.md", "-W", "/work/links", "-f", "a.md" })
+end)
+
+test("files_to_prune never drops the new paste or files the user named", function()
+  local names = { "paste-notes.md", "paste-20260101-000000.md", "paste-20990101-000000.md", "paste-20990101-000000-01.md" }
+  eq(M.files_to_prune(names, 2, "paste-20260101-000000.md"), { "paste-20990101-000000.md" })
+  eq(M.files_to_prune({ "paste-a.md", "paste-b.md" }, 1), {})
+end)
+
+test("is_utf8 accepts real names and rejects stray, overlong, surrogate and truncated bytes", function()
+  for _, good in ipairs({ "", "plan.md", "caf\195\169.md", "\226\130\172.md", "\240\159\154\128.md" }) do
+    assert(M.is_utf8(good), good)
+  end
+  for _, bad in ipairs({ "caf\233.md", "\128", "\192\175", "\224\128\128", "\237\160\128", "\244\144\128\128", "\226\130", "\255" }) do
+    assert(not M.is_utf8(bad), "accepted invalid bytes")
+  end
 end)
 
 print(string.format("\n%d tests, %d failed", total, failures))
