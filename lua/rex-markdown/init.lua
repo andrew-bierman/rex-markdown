@@ -287,6 +287,16 @@ end
 -- renderer and its arguments are positional parameters, so the shell never parses a file name.
 M.CLEAR_THEN_EXEC = [[printf '\033[H\033[2J\033[3J'; exec "$@"]]
 
+-- Wrap a command in `/bin/sh -c 'exec "$@"' sh ...` so Rex's terminal block launcher
+-- never invokes a mise shim or multi-call binary with a login-shell `-name` argv[0].
+function M.launch_argv(argv)
+  if type(argv) ~= "table" or #argv == 0 then return argv end
+  if argv[1] == "/bin/sh" then return argv end
+  local out = { "/bin/sh", "-c", 'exec "$@"', "sh" }
+  for i = 1, #argv do out[#out + 1] = argv[i] end
+  return out
+end
+
 -- Wrap a renderer command so the pane re-renders when the file changes. watchexec's own help
 -- advises watching the containing directory and filtering by file name, because some editors
 -- replace the file on save. Watch the file directly when the filter would misinterpret its name.
@@ -990,6 +1000,7 @@ local function open_file(ctx, file, only, opts)
   })
   if not result.ok then error(M.format_failure(result, file), 0) end
 
+  local command = M.launch_argv(result.argv)
   local placement = M.resolve_placement(config, result.adapter, opts and opts.placement)
   local opened, err
   if placement == "panel" then
@@ -999,7 +1010,7 @@ local function open_file(ctx, file, only, opts)
       focus = true,
       layout = rex.layout.block{
         flavor = SHELL, label = "md",
-        options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
+        options = { shell = "none", login = false, cwd = M.dirname(file), command = command, exit = { on_completion = false } },
       },
     }
     if err ~= nil then error("rex-markdown: could not open a panel: " .. tostring(err), 0) end
@@ -1018,7 +1029,7 @@ local function open_file(ctx, file, only, opts)
       anchor_id = ctx.block_id, direction = "horizontal", side = "after", ratio = 0.5, focus = false,
       layout = rex.layout.block{
         flavor = SHELL, label = "md",
-        options = { shell = "none", cwd = M.dirname(file), command = result.argv, exit = { on_completion = false } },
+        options = { shell = "none", login = false, cwd = M.dirname(file), command = command, exit = { on_completion = false } },
       },
     }
     if err ~= nil then error("rex-markdown: could not open a split: " .. tostring(err), 0) end

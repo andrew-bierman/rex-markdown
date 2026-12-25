@@ -760,5 +760,15 @@ test("is_utf8 accepts real names and rejects stray, overlong, surrogate and trun
   end
 end)
 
+test("launch_argv wraps non-sh commands so mise shims never receive a leading - in argv[0]", function()
+  local bun_cmd = { "/home/user/.local/share/mise/shims/bun", "--config=/dev/null", "-e", "script", "/tmp/a.md" }
+  eq(M.launch_argv(bun_cmd), {
+    "/bin/sh", "-c", 'exec "$@"', "sh",
+    "/home/user/.local/share/mise/shims/bun", "--config=/dev/null", "-e", "script", "/tmp/a.md",
+  })
+  local sh_cmd = { "/bin/sh", "-c", "echo ok" }
+  eq(M.launch_argv(sh_cmd), sh_cmd)
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)
