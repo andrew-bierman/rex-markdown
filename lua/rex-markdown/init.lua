@@ -20,6 +20,8 @@
 
 local M = {}
 
+M.version = "0.4.4"
+
 -- Pure core -------------------------------------------------------------------------------------
 
 -- Bun runs `preload` scripts from a bunfig.toml in its working directory and loads .env there, where a
