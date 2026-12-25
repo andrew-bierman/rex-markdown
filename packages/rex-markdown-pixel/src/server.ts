@@ -17,6 +17,12 @@ const ALLOWED_IMAGE_EXTS = new Set([
   ".ico",
 ]);
 
+// Backstop for changes inotify cannot report: it follows inodes, so a replaced directory or a
+// symlink retargeted from another directory is invisible to the watchers.
+const POLL_INTERVAL_MS = 500;
+// Steady writes keep resetting the debounce; reload at least this often while they last.
+const MAX_RELOAD_DELAY_MS = 250;
+
 export interface DocSnapshot {
   content: string;
   path: string;
@@ -94,6 +100,10 @@ function jsonResponse(
   });
 }
 
+function isInside(dir: string, target: string): boolean {
+  return target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+}
+
 export function resolveSafeLocalAsset(
   docDir: string,
   relPath: string,
@@ -121,7 +131,7 @@ export function resolveSafeLocalAsset(
   }
 
   const candidate = path.resolve(docDir, relPath);
-  if (!candidate.startsWith(path.resolve(docDir) + path.sep)) {
+  if (!isInside(path.resolve(docDir), candidate)) {
     return { ok: false, status: 403, error: "Asset escapes document directory." };
   }
 
@@ -132,8 +142,11 @@ export function resolveSafeLocalAsset(
     return { ok: false, status: 404, error: "Asset not found." };
   }
 
-  if (!realAsset.startsWith(realDocDir + path.sep)) {
+  if (!isInside(realDocDir, realAsset)) {
     return { ok: false, status: 403, error: "Symlink escapes document directory." };
+  }
+  if (!ALLOWED_IMAGE_EXTS.has(path.extname(realAsset).toLowerCase())) {
+    return { ok: false, status: 403, error: "Unsupported local asset extension." };
   }
 
   try {
@@ -178,7 +191,7 @@ export async function startMarkdownServer(
     return {
       content,
       mtimeMs: stat.mtimeMs,
-      sizeBytes: Buffer.byteLength(content, "utf8"),
+      sizeBytes: stat.size,
     };
   }
 
@@ -218,6 +231,8 @@ export async function startMarkdownServer(
   let fileWatcher: fs.FSWatcher | null = null;
   let dirWatcher: fs.FSWatcher | null = null;
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let reloadDeadline = 0;
+  let stopped = false;
 
   function refreshDoc(): void {
     if (isStdin) return;
@@ -246,14 +261,18 @@ export async function startMarkdownServer(
   }
 
   function scheduleRefresh(): void {
+    if (stopped) return;
+    const now = Date.now();
     if (reloadTimer) clearTimeout(reloadTimer);
+    else reloadDeadline = now + Math.max(debounceMs, MAX_RELOAD_DELAY_MS);
     reloadTimer = setTimeout(() => {
       reloadTimer = null;
       refreshDoc();
-    }, debounceMs);
+    }, Math.max(0, Math.min(debounceMs, reloadDeadline - now)));
   }
 
   function attachFileWatcher(): void {
+    if (stopped) return;
     if (fileWatcher) {
       fileWatcher.close();
       fileWatcher = null;
@@ -272,7 +291,13 @@ export async function startMarkdownServer(
     }
   }
 
+  function onPoll(): void {
+    scheduleRefresh();
+    attachFileWatcher();
+  }
+
   if (watching && !isStdin) {
+    fs.watchFile(absFile, { interval: POLL_INTERVAL_MS }, onPoll);
     let realTargetDir = docDir!;
     let targetBase = path.basename(absFile);
     try {
@@ -328,6 +353,11 @@ export async function startMarkdownServer(
     hostname: "127.0.0.1",
     port: options.port ?? 0,
     idleTimeout: 255,
+    // Bun's development error page carries server source and none of the security headers.
+    development: false,
+    error() {
+      return jsonResponse(500, { error: "Internal server error." });
+    },
     async fetch(req) {
       const url = new URL(req.url);
       const pathname = url.pathname;
@@ -414,7 +444,12 @@ export async function startMarkdownServer(
           return jsonResponse(resolved.status, { error: resolved.error });
         }
 
-        const bytes = fs.readFileSync(resolved.realPath);
+        let bytes: Buffer;
+        try {
+          bytes = fs.readFileSync(resolved.realPath);
+        } catch {
+          return jsonResponse(403, { error: "Asset is not readable." });
+        }
         return new Response(new Uint8Array(bytes) as BodyInit, {
           status: 200,
           headers: securityHeaders({ "Content-Type": resolved.mime }),
@@ -488,6 +523,8 @@ export async function startMarkdownServer(
     url,
     origin,
     stop(closeActiveConnections = true) {
+      stopped = true;
+      if (watching) fs.unwatchFile(absFile, onPoll);
       if (reloadTimer) clearTimeout(reloadTimer);
       if (fileWatcher) fileWatcher.close();
       if (dirWatcher) dirWatcher.close();

@@ -12,6 +12,7 @@ const result = await Bun.build({
   outdir: OUTDIR,
   target: "browser",
   minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
   splitting: false,
   publicPath: "/",
   plugins: [tailwind],

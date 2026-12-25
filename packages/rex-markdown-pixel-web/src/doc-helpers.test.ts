@@ -32,6 +32,15 @@ describe("doc-helpers", () => {
     expect(resolveLocalAssetUrl(undefined, "tok")).toBeUndefined();
   });
 
+  test("resolveLocalAssetUrl turns a percent-encoded URL back into a file path", () => {
+    const pathOf = (src: string) =>
+      new URL(resolveLocalAssetUrl(src, "tok")!, "http://x").searchParams.get("path");
+    expect(pathOf("my%20image.png")).toBe("my image.png");
+    expect(pathOf("images/%C3%BC.png")).toBe("images/ü.png");
+    expect(pathOf("./a%23b.png?raw=true#frag")).toBe("a#b.png");
+    expect(pathOf("100%.png")).toBe("100%.png");
+  });
+
   test("extractAuthToken parses token from query string", () => {
     expect(extractAuthToken("?token=deadbeef&foo=bar")).toBe("deadbeef");
     expect(extractAuthToken("")).toBe("");

@@ -26,7 +26,7 @@ out of scope here.
 ```text
 rex do md_open / md_pick / md_reopen
   -> refuse when the action runs against another server
-  -> a path was given? use it. Otherwise rg --files -g GLOB, then rex.ui.pick
+  -> a path was given? use it. Otherwise rg --files filtered by GLOB, then rex.ui.pick
   -> resolve a renderer: first usable one in the chain (or the one named by renderer=)
   -> build argv, wrapped in watchexec when the renderer has no reload of its own
   -> rex.session.new_split with a terminal block that runs it
@@ -52,7 +52,7 @@ under a stock Lua 5.1. The bottom half registers the actions and is the only cod
   `watchexec -W DIR -f NAME --shell=none --ignore-nothing -q -r -- /bin/sh -c 'CLEAR; exec "$@"' sh RENDERER ARGS FILE`.
   The command clears the screen itself because `watchexec -c` (2.8.0) can write its clear sequence after a
   fast renderer has printed, which leaves the pane blank after a save. `--ignore-nothing` keeps files in
-  gitignored directories reloading. A file name containing glob characters falls back to `-w FILE`.
+  gitignored directories reloading. Glob characters in a file name are escaped; a name ending in a tab or newline falls back to `-w FILE`.
   Confirmed: appending to a file, and replacing it by rename, both re-render within 10 seconds.
 - **`glow` is a pager only when nothing watches it.** Under `watchexec` it runs as `glow FILE` so the restart
   re-renders cleanly. Without reload it runs `glow -p FILE`.

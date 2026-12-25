@@ -12,20 +12,38 @@ Install or update rex-markdown into Rex's plugin directory and print the init.lu
 rex-markdown never edits init.lua: add the printed snippet yourself. Re-running updates the checkout.
   bash install.sh              # latest release tag (else the default branch)
   REF=v0.1.0 bash install.sh   # a specific tag/branch/commit
-Env: REX_CONFIG_DIR (default ~/.config/rex), REPO_URL (default the GitHub repo), REF.
+Env: REX_CONFIG_DIR (default ${XDG_CONFIG_HOME:-~/.config}/rex), REPO_URL (default the GitHub repo), REF.
 USAGE
       return 0 ;;
   esac
 
+  local WANT_URL="${REPO_URL:-}"
   local REPO_URL="${REPO_URL:-https://github.com/andrew-bierman/rex-markdown}"
-  local CONFIG_DIR="${REX_CONFIG_DIR:-$HOME/.config/rex}"
-  local PLUGIN_DIR="$CONFIG_DIR/plugins/rex-markdown"
-  local TARGET tool
+  # Rex reads init.lua from here (Rex docs, Configuration File), honouring XDG_CONFIG_HOME.
+  local DEFAULT_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}/rex"
+  local CONFIG_DIR="${REX_CONFIG_DIR:-$DEFAULT_DIR}"
+  local PLUGIN_DIR TARGET tool origin unsaved lua_dir
 
   command -v git >/dev/null || { echo "git is required" >&2; return 1; }
 
   mkdir -p "$CONFIG_DIR/plugins"
+  # The printed snippet must not depend on the directory this ran from.
+  CONFIG_DIR=$(CDPATH='' cd -- "$CONFIG_DIR" && pwd)
+  PLUGIN_DIR="$CONFIG_DIR/plugins/rex-markdown"
   if [ -d "$PLUGIN_DIR/.git" ]; then
+    origin=$(git -C "$PLUGIN_DIR" config --get remote.origin.url || true)
+    if [ -n "$WANT_URL" ] && [ "$WANT_URL" != "$origin" ]; then
+      echo "$PLUGIN_DIR was installed from ${origin:-an unknown origin}, not REPO_URL=$WANT_URL; run git -C \"$PLUGIN_DIR\" remote set-url origin \"$WANT_URL\" first" >&2
+      return 1
+    fi
+    # The checkout is detached, so a commit made on it would be unreachable once HEAD moves. Checked
+    # before the fetch, which may move a tag that HEAD was reachable from.
+    unsaved=$(git -C "$PLUGIN_DIR" rev-list -n1 HEAD --not --branches --tags --remotes)
+    if [ -n "$unsaved" ]; then
+      unsaved="local-$(git -C "$PLUGIN_DIR" rev-parse --short HEAD)"
+      git -C "$PLUGIN_DIR" branch "$unsaved" HEAD
+      echo "note: kept your local commits in $PLUGIN_DIR on branch $unsaved; the installed version does not include them" >&2
+    fi
     git -C "$PLUGIN_DIR" fetch -q --tags --force origin
   else
     git clone -q "$REPO_URL" "$PLUGIN_DIR"
@@ -50,17 +68,19 @@ USAGE
     command -v "$tool" >/dev/null || echo "note: $tool not on PATH (optional; see the README Install section)" >&2
   done
 
+  lua_dir=$(printf '%s' "$PLUGIN_DIR" | sed 's/[\\"]/\\&/g')
   cat <<LUA
 ==> Add this to $CONFIG_DIR/init.lua (this installer does not edit it):
 
-local REX_MARKDOWN = "$PLUGIN_DIR"
+local REX_MARKDOWN = "$lua_dir"
 package.path = REX_MARKDOWN .. "/lua/?.lua;" .. REX_MARKDOWN .. "/lua/?/init.lua;" .. package.path
 require("rex-markdown").setup{}
 
 LUA
 
-  if command -v rex >/dev/null && [ "$CONFIG_DIR" = "$HOME/.config/rex" ] && grep -qs 'rex-markdown' "$CONFIG_DIR/init.lua"; then
-    echo "==> rex config check"; rex config check >/dev/null && echo "    ok."
+  if command -v rex >/dev/null && [ "$CONFIG_DIR" = "$DEFAULT_DIR" ] && grep -qs 'rex-markdown' "$CONFIG_DIR/init.lua"; then
+    echo "==> rex config check";
+    if rex config check >/dev/null; then echo "    ok."; else echo "    failed; run rex config check for details." >&2; fi
   fi
   echo "==> Next: rex config reload"
 }

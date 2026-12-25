@@ -167,9 +167,21 @@ test("target basenames starting with - or @ use an attached watchexec filter val
   end
 end)
 
-test("watchexec watches resolved target names with filter syntax directly", function()
+test("watchexec escapes filter syntax in names", function()
   local cfg = M.configure({ renderers = { "glow" } })
-  for _, target in ipairs({ "/work/target/notes[1].md", "/work/target/notes\\1.md", "/work/target/notes.md " }) do
+  for name, escaped in pairs({ ["notes[1].md"] = "notes\\[1\\].md", ["notes\\1.md"] = "notes\\\\1.md",
+                               ["notes.md  "] = "notes.md\\ \\ ", ["!a*?{b}.md"] = "\\!a\\*\\?\\{b\\}.md" }) do
+    local r = M.resolve(cfg, probe_from(ALL), {
+      file = FILE,
+      resolve_watch_path = function() return "/work/target/" .. name end,
+    })
+    eq({ r.argv[2], r.argv[3], r.argv[4], r.argv[5] }, { "-W", "/work/target", "-f", escaped })
+  end
+end)
+
+test("watchexec watches a name ending in a tab or newline directly", function()
+  local cfg = M.configure({ renderers = { "glow" } })
+  for _, target in ipairs({ "/work/target/notes\t", "/work/target/notes\n" }) do
     local r = M.resolve(cfg, probe_from(ALL), {
       file = FILE,
       resolve_watch_path = function() return target end,
@@ -304,10 +316,10 @@ test("rdxt and mddog are always live, so they report reload on", function()
   eq(r.reload, true)
 end)
 
-test("a file name with glob characters is watched directly instead of through a filter", function()
+test("a file name with glob characters is watched through an escaped filter", function()
   local file = "/work/notes[1].md"
   local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), { file = file })
-  eq(r.argv, { "/bin/watchexec", "-w", file, "--shell=none", "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", file })
+  eq(r.argv, { "/bin/watchexec", "-W", "/work", "-f", "notes\\[1\\].md", "--shell=none", "--ignore-nothing", "-q", "-r", "--", "/bin/sh", "-c", M.CLEAR_THEN_EXEC, "sh", "/bin/glow", file })
 end)
 
 test("the notice names the renderer, reload state and every skip", function()
@@ -768,6 +780,24 @@ test("launch_argv wraps non-sh commands so mise shims never receive a leading - 
   })
   local sh_cmd = { "/bin/sh", "-c", "echo ok" }
   eq(M.launch_argv(sh_cmd), sh_cmd)
+end)
+
+test("pick_items stops at the item limit and before the byte limit", function()
+  local files = {}
+  for i = 1, 50 do files[i] = "docs/" .. string.rep('"', 100) .. i .. ".md" end
+  eq(#M.pick_items("/repo", files, 10, 500000), 10)
+  -- Every quote doubles in JSON and the name is sent twice, so one item is over 400 bytes.
+  local few = #M.pick_items("/repo", files, 2000, 2000)
+  assert(few >= 1 and few <= 4, "got " .. few)
+  local item = M.pick_items("/repo", { "top.md", "a/b.md" }, 2000, 500000)
+  eq(item[1].subtitle, nil)
+  eq(item[2], { id = "/repo/a/b.md", title = "b.md", subtitle = "a", icon = "document" })
+end)
+
+test("pixel is probed for its GUI runtime, not only its binary", function()
+  local seen
+  M.resolve_pixel(M.configure({}), function(adapter) seen = adapter.probe_args end, { file = FILE })
+  eq(seen, { "--version", "--require-runtime" })
 end)
 
 print(string.format("\n%d tests, %d failed", total, failures))

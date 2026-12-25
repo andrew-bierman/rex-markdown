@@ -88,6 +88,9 @@ async function buildStandaloneCli(): Promise<void> {
       process.execPath,
       "build",
       "--compile",
+      // The binary runs in the document's directory: never load a bunfig.toml or .env found there.
+      "--no-compile-autoload-bunfig",
+      "--no-compile-autoload-dotenv",
       path.join(ROOT, "src/cli.ts"),
       "--outfile",
       outfile,

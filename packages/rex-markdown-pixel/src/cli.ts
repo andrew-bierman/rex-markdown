@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildBridgeUrl } from "./pixel-config";
 import { startMarkdownServer } from "./server";
 
 const VERSION = "0.1.0";
+const HOST_EXIT_GRACE_MS = 3_000;
 
 const HELP_TEXT = `rex-markdown-pixel v${VERSION}
 
@@ -27,6 +29,7 @@ Options:
   --theme <name>   Theme preset name (e.g. auto, tokyo-night, catppuccin-mocha)
   -h, --help       Show this help message
   -v, --version    Show version
+  --require-runtime  With --version, also fail unless "open" could start its viewer
 `;
 
 export interface ParsedArgs {
@@ -37,6 +40,7 @@ export interface ParsedArgs {
   watch: boolean;
   port: number;
   theme?: string;
+  requireRuntime?: boolean;
 }
 
 export function parseCliArgs(argv: string[]): ParsedArgs {
@@ -56,11 +60,13 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       transparent: false,
       watch: true,
       port: 0,
+      requireRuntime: argv.includes("--require-runtime"),
     };
   }
 
   const cmd = argv[0];
   if (cmd === "setup") {
+    if (argv.length > 1) throw new Error(`Unexpected argument: ${argv[1]}`);
     return {
       command: "setup",
       isStdin: false,
@@ -88,8 +94,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       watch = false;
     } else if (arg === "--port") {
       if (i + 1 >= argv.length) throw new Error("--port requires a port number.");
-      const parsed = Number(argv[++i]);
-      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+      const value = argv[++i];
+      const parsed = Number(value);
+      if (!/^\d+$/.test(value) || parsed > 65535) {
         throw new Error(`Invalid port: ${argv[i]}`);
       }
       port = parsed;
@@ -149,8 +156,10 @@ function hasPixelPackage(pkgDir: string): boolean {
   return fs.existsSync(path.join(pkgDir, "dist", "bootstrap.js"));
 }
 
+// The working directory is the document's, so it must never be searched: a node_modules beside a
+// README would otherwise run as the viewer.
 export function findPixelPackageDir(
-  searchRoots: string[] = [path.dirname(process.execPath), import.meta.dir, process.cwd()],
+  searchRoots: string[] = [path.dirname(process.execPath), import.meta.dir],
 ): string {
   if (process.env.PIXEL_PACKAGE_DIR) {
     return path.resolve(process.env.PIXEL_PACKAGE_DIR);
@@ -206,6 +215,9 @@ function runSetup(): number {
     cwd: dir,
     stdio: "inherit",
   });
+  if (res.error) {
+    throw new Error(`setup could not run bun: ${res.error.message}`);
+  }
   if (res.status !== 0) {
     return res.status ?? 1;
   }
@@ -271,7 +283,6 @@ function resolvePixelAppEntry(): string {
   const candidates = [
     path.join(path.dirname(process.execPath), "pixel-app.js"),
     path.resolve(import.meta.dir, "../dist/pixel-app.js"),
-    path.resolve(process.cwd(), "dist/pixel-app.js"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
@@ -315,6 +326,20 @@ export function resolvePixelBinPath(pixelPkgDir: string): string | null {
   return fs.existsSync(binPath) ? binPath : null;
 }
 
+// Bun loads bunfig.toml preloads and .env from the working directory, which is the document's.
+export function jsRuntimeArgs(jsRuntime: string): string[] {
+  return path.basename(jsRuntime) === "bun" ? ["--config=/dev/null", "--env-file=/dev/null"] : [];
+}
+
+// Throws the reason "open" could not start its viewer.
+function requirePixelRuntime(): void {
+  const pixelPkgDir = findPixelPackageDir();
+  resolvePixelAppEntry();
+  resolveElectronBinary(pixelPkgDir);
+}
+
+let hostProcess: ChildProcess | null = null;
+
 async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: string): Promise<number> {
   const pixelPkgDir = findPixelPackageDir();
   const entry = resolvePixelAppEntry();
@@ -342,6 +367,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
     const themeArgs = theme ? ["--theme", theme] : [];
     if (pixelBin && jsRuntime) {
       const args = [
+        ...jsRuntimeArgs(jsRuntime),
         pixelBin,
         entry,
         "--",
@@ -354,6 +380,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
         stdio: [ttyFd ?? "inherit", "inherit", "inherit"],
         env,
       });
+      hostProcess = child;
       return await new Promise<number>((resolve, reject) => {
         child.on("error", (err) => reject(err));
         child.on("close", (code, signal) => {
@@ -393,7 +420,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
       ...(transparent ? ["--transparent"] : []),
       ...themeArgs,
     ];
-    let child;
+    let child: ChildProcess;
     try {
       child = spawn(electronBin, args, {
         stdio: [ttyFd ?? "inherit", "inherit", stderrFd],
@@ -403,6 +430,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
       fs.closeSync(stderrFd);
       throw err;
     }
+    hostProcess = child;
 
     return await new Promise<number>((resolve, reject) => {
       let closed = false;
@@ -443,6 +471,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (parsed.command === "version") {
+    if (parsed.requireRuntime) requirePixelRuntime();
     process.stdout.write(`rex-markdown-pixel ${VERSION}\n`);
     return 0;
   }
@@ -468,25 +497,34 @@ async function main(): Promise<number> {
   const shutdown = () => {
     server.stop(true);
   };
-  process.on("SIGINT", () => {
-    shutdown();
-    process.exit(130);
-  });
-  process.on("SIGTERM", () => {
-    shutdown();
-    process.exit(143);
-  });
+  // A signal to this process alone must not leave the viewer running without its server.
+  let signalExitCode: number | null = null;
+  const onSignal = (signal: NodeJS.Signals) => {
+    const exitCode = 128 + os.constants.signals[signal];
+    const child = hostProcess;
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+      shutdown();
+      process.exit(exitCode);
+    }
+    signalExitCode ??= exitCode;
+    child.kill(signal);
+    setTimeout(() => child.kill("SIGKILL"), HOST_EXIT_GRACE_MS).unref();
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, onSignal);
+  }
 
   if (parsed.command === "serve") {
     process.stdout.write(
-      JSON.stringify({ url: server.url, token: server.token, port: server.port }) + "\n",
+      JSON.stringify({ url: buildBridgeUrl(server.url, null, parsed.theme), token: server.token, port: server.port }) + "\n",
     );
     await new Promise<void>(() => {});
     return 0;
   }
 
   try {
-    return await runPixelHost(server.url, parsed.transparent, parsed.theme);
+    const code = await runPixelHost(server.url, parsed.transparent, parsed.theme);
+    return signalExitCode ?? code;
   } finally {
     shutdown();
   }

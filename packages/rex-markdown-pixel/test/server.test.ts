@@ -186,4 +186,136 @@ describe("markdown server", () => {
     );
     expect(assetRes.status).toBe(404);
   });
+
+  async function docContent(): Promise<string> {
+    const res = await fetch(`${activeServer!.origin}/api/doc`, {
+      headers: { "X-Rex-Token": activeServer!.token, "X-Rex-Panel": "1" },
+    });
+    return ((await res.json()) as { content: string }).content;
+  }
+
+  async function waitForContent(expected: string): Promise<void> {
+    const deadline = Date.now() + 4_000;
+    let seen = await docContent();
+    while (seen !== expected && Date.now() < deadline) {
+      await Bun.sleep(50);
+      seen = await docContent();
+    }
+    expect(seen).toBe(expected);
+  }
+
+  test("keeps reloading after the document's directory is replaced", async () => {
+    const root = makeTempDir("rxm-dir-");
+    const file = path.join(root, "docs", "a.md");
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, "one");
+    activeServer = await startMarkdownServer({ filePath: file, debounceMs: 20 });
+
+    fs.mkdirSync(path.join(root, "next"));
+    fs.writeFileSync(path.join(root, "next", "a.md"), "two");
+    fs.renameSync(path.join(root, "docs"), path.join(root, "old"));
+    fs.renameSync(path.join(root, "next"), path.join(root, "docs"));
+    await waitForContent("two");
+
+    fs.writeFileSync(file, "three");
+    await waitForContent("three");
+  }, 15_000);
+
+  test("follows a symlink retargeted into another directory", async () => {
+    const root = makeTempDir("rxm-link-");
+    for (const dir of ["link", "a", "b"]) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, "a", "t.md"), "target a");
+    fs.writeFileSync(path.join(root, "b", "t.md"), "target b!");
+    const link = path.join(root, "link", "L.md");
+    fs.symlinkSync("../a/t.md", link);
+    activeServer = await startMarkdownServer({ filePath: link, debounceMs: 20 });
+
+    fs.symlinkSync("../b/t.md", `${link}.new`);
+    fs.renameSync(`${link}.new`, link);
+    await waitForContent("target b!");
+
+    fs.writeFileSync(path.join(root, "b", "t.md"), "target b, edited");
+    await waitForContent("target b, edited");
+  }, 15_000);
+
+  test("reloads while a document is being written to continuously", async () => {
+    const file = path.join(makeTempDir("rxm-steady-"), "log.md");
+    fs.writeFileSync(file, "start\n");
+    activeServer = await startMarkdownServer({ filePath: file, debounceMs: 200 });
+    const writer = setInterval(() => fs.appendFileSync(file, "line\n"), 20);
+    try {
+      await Bun.sleep(2_000);
+      expect(await docContent()).toContain("line");
+    } finally {
+      clearInterval(writer);
+    }
+  }, 15_000);
+
+  test("stop() during a save lets the process exit", async () => {
+    const dir = makeTempDir("rxm-stop-");
+    const script = path.join(dir, "stop.ts");
+    fs.writeFileSync(
+      script,
+      `import fs from "node:fs";
+import { startMarkdownServer } from ${JSON.stringify(path.resolve(import.meta.dir, "../src/server.ts"))};
+const file = ${JSON.stringify(path.join(dir, "a.md"))};
+fs.writeFileSync(file, "1");
+const server = await startMarkdownServer({ filePath: file });
+fs.rmSync(file);
+fs.writeFileSync(file, "2");
+setTimeout(() => server.stop(), 5);
+`,
+    );
+    const proc = Bun.spawn([process.execPath, script], { stdout: "ignore", stderr: "pipe" });
+    const result = await Promise.race([proc.exited, Bun.sleep(8_000).then(() => "still running")]);
+    proc.kill("SIGKILL");
+    expect(result).toBe(0);
+  }, 15_000);
+
+  test("asset errors keep the security headers and never show server source", async () => {
+    const dir = makeTempDir("rxm-asset-err-");
+    const file = path.join(dir, "a.md");
+    const image = path.join(dir, "locked.png");
+    fs.writeFileSync(file, "# a\n");
+    fs.writeFileSync(image, "png");
+    fs.chmodSync(image, 0o000);
+    fs.writeFileSync(path.join(dir, "secret.txt"), "SECRET");
+    fs.symlinkSync("secret.txt", path.join(dir, "disguised.png"));
+    activeServer = await startMarkdownServer({ filePath: file });
+
+    const disguised = resolveSafeLocalAsset(dir, "disguised.png");
+    expect(disguised.ok).toBe(false);
+
+    if (process.getuid?.() !== 0) {
+      const res = await fetch(
+        `${activeServer.origin}/api/local-asset?token=${activeServer.token}&path=locked.png`,
+      );
+      expect(res.status).toBe(403);
+      expect(res.headers.get("x-frame-options")).toBe("DENY");
+      expect(Object.keys(await res.json())).toEqual(["error"]);
+    }
+
+    // A malformed Host makes the request URL unparsable, before any handler code can answer.
+    const { promise, resolve } = Promise.withResolvers<string>();
+    let reply = "";
+    await Bun.connect({
+      hostname: "127.0.0.1",
+      port: activeServer.port,
+      socket: {
+        open: (socket) => void socket.write("GET / HTTP/1.1\r\nHost: [bad\r\nConnection: close\r\n\r\n"),
+        data: (_socket, chunk) => void (reply += chunk.toString()),
+        close: () => resolve(reply),
+      },
+    });
+    const raw = await promise;
+    expect(raw).toMatch(/^HTTP\/1\.1 [45]\d\d/);
+    expect(raw).not.toContain("<html");
+    expect(raw).not.toContain("isApiAuthorized");
+  });
+
+  test("resolves images for a document in the root directory", () => {
+    const image = path.join(makeTempDir("rxm-rootdoc-"), "pic.png");
+    fs.writeFileSync(image, "png");
+    expect(resolveSafeLocalAsset("/", path.relative("/", fs.realpathSync(image))).ok).toBe(true);
+  });
 });
