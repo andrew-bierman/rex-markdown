@@ -367,6 +367,52 @@ def opening_a_document_never_runs_code_beside_it():
         assert not list(root.glob("RAN-*")), f"auto_reload={reload} ran {list(root.glob('RAN-*'))}"
 
 
+@test
+def mise_style_bun_shim_never_receives_login_dash_argv0():
+    bun = shutil.which("bun")
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if bun is None or cc is None:
+        assert not os.environ.get("CI"), "bun and cc/gcc are required in CI"
+        print("SKIP bun or cc is not installed")
+        return
+    root = workdir("mise-shim")
+    shim_dir = root / "shims"
+    shim_dir.mkdir()
+    src = root / "shim.c"
+    shim = shim_dir / "bun"
+    src.write_text(
+        '#include <stdio.h>\n'
+        '#include <string.h>\n'
+        '#include <unistd.h>\n'
+        'int main(int argc, char **argv) {\n'
+        '    const char *base = strrchr(argv[0], \'/\');\n'
+        '    base = base ? base + 1 : argv[0];\n'
+        '    if (base[0] == \'-\') {\n'
+        '        fprintf(stderr, "mise ERROR %s is not a valid shim\\n", base);\n'
+        '        return 1;\n'
+        '    }\n'
+        f'    execv("{Path(bun).resolve()}", argv);\n'
+        '    return 127;\n'
+        '}\n'
+    )
+    subprocess.run([cc, str(src), "-o", str(shim)], check=True)
+    doc = root / "hello.md"
+    doc.write_text("# shim-ok\n")
+    configure(f'renderers = {{ "bun" }}, auto_reload = false, path_search = {{ "{shim_dir}" }}')
+    with Session("mise-shim", root) as session:
+        pasted = session.do("md_paste", "text=# paste-shim-ok", "renderer=bun")
+        assert pasted["renderer"] == "bun", pasted
+        session.shows(pasted["block_id"], "paste-shim-ok")
+        out = rex("capture", "-s", session.id, "-b", pasted["block_id"], "--unwrap", "--trim").stdout
+        assert "not a valid shim" not in out, out
+
+        opened = session.do("md_open", "path=hello.md", "renderer=bun")
+        assert opened["renderer"] == "bun", opened
+        session.shows(opened["block_id"], "shim-ok")
+        out = rex("capture", "-s", session.id, "-b", opened["block_id"], "--unwrap", "--trim").stdout
+        assert "not a valid shim" not in out, out
+
+
 def main():
     if sys.argv[1:] != ["--fixture"]:
         launcher = str(REPO / "tests/isolated-rex.py")
