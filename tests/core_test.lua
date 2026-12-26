@@ -800,6 +800,16 @@ test("is_utf8 accepts real names and rejects stray, overlong, surrogate and trun
   end
 end)
 
+test("first_line drops terminal escapes and never cuts a character in half", function()
+  eq(M.first_line("\27[1;31mError:\27[0m no\r\nmore", 90), "Error: no")
+  eq(M.first_line("\27]8;;https://x\27\\link\27]8;;\27\\ \27]0;title\7end", 90), "link end")
+  eq(M.first_line("\27[0m\n\nsecond", 90), "second")
+  eq(M.first_line("x" .. ("é"):rep(50), 90), "x" .. ("é"):rep(44) .. "...")
+  eq(M.first_line(("é"):rep(45), 90), ("é"):rep(45))
+  eq(M.first_line("\27[0m\n", 90), nil)
+  eq(M.first_line(nil, 90), nil)
+end)
+
 test("launch_argv wraps non-sh commands so mise shims never receive a leading - in argv[0]", function()
   local bun_cmd = { "/home/user/.local/share/mise/shims/bun", "--config=/dev/null", "-e", "script", "/tmp/a.md" }
   eq(M.launch_argv(bun_cmd), {

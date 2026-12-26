@@ -142,13 +142,20 @@ function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): 
   }
 }
 
+// The XDG spec says to ignore a relative value. Here it would also name a directory beside the document,
+// whose node_modules would then run as the viewer.
+function xdgDir(variable: string, ...fallback: string[]): string {
+  const value = process.env[variable];
+  return value && path.isAbsolute(value) ? value : path.join(os.homedir(), ...fallback);
+}
+
 export function getPixelBootstrapDir(): string {
-  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  const dataHome = xdgDir("XDG_DATA_HOME", ".local", "share");
   return path.join(dataHome, "rex-pixel");
 }
 
 export function getRatChatPixelDir(): string {
-  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  const dataHome = xdgDir("XDG_DATA_HOME", ".local", "share");
   return path.join(dataHome, "rat-chat", "pixel");
 }
 
@@ -410,7 +417,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
       }
     }
 
-    const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
+    const stateHome = xdgDir("XDG_STATE_HOME", ".local", "state");
     const logDir = path.join(stateHome, "pixel", "logs");
     fs.mkdirSync(logDir, { recursive: true });
     const logPath = path.join(logDir, "rex-markdown-pixel.stderr.log");

@@ -1,9 +1,9 @@
 import React, { useMemo } from "react";
 import { Streamdown } from "streamdown";
-import { resolveLocalAssetUrl } from "../lib/doc-helpers";
-import { rehypePlugins } from "../lib/rehype";
+import { resolveLocalAssetUrl, resolveLocalSrcSet } from "../lib/doc-helpers";
+import { isCodeBlock, rehypePlugins, type HastNode } from "../lib/rehype";
 
-// Sanitizing prefixes ids written in the document (and footnote ids) with "user-content-".
+// Sanitizing prefixes ids and names written in the document (and footnote ids) with "user-content-".
 function scrollToFragment(href: string): void {
   let id = href.slice(1);
   try {
@@ -11,7 +11,9 @@ function scrollToFragment(href: string): void {
   } catch {
     // Not percent-encoded; use it as written.
   }
-  const target = document.getElementById(id) ?? document.getElementById(`user-content-${id}`);
+  const target = [id, `user-content-${id}`]
+    .map((name) => document.getElementById(name) ?? document.getElementsByName(name)[0])
+    .find(Boolean);
   target?.scrollIntoView();
 }
 
@@ -43,6 +45,23 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = React.memo(
           ) : (
             <a {...rest} href={href} target="_blank" rel="noreferrer" />
           ),
+        // Streamdown drops every <pre>, expecting a code block inside.
+        pre: ({
+          node,
+          ...rest
+        }: React.HTMLAttributes<HTMLPreElement> & { node?: HastNode }) =>
+          isCodeBlock(node) ? (
+            <>{rest.children}</>
+          ) : (
+            <pre {...rest} className="overflow-x-auto font-mono text-sm" />
+          ),
+        source: ({
+          node: _node,
+          srcSet,
+          ...rest
+        }: React.SourceHTMLAttributes<HTMLSourceElement> & { node?: unknown }) => (
+          <source {...rest} srcSet={resolveLocalSrcSet(srcSet, token)} />
+        ),
         img: ({
           node: _node,
           src,

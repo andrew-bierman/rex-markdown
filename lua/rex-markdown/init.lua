@@ -102,6 +102,8 @@ M.clipboard_tools = {
 
 M.PASTE_MAX_FILES = 20
 
+local REASON_BYTES = 90 -- how much of a failing program's message a skip reason quotes
+
 -- Every mode and adapter name, for validation and error messages.
 M.all_renderers = { "rdxt", "mddog", "bun", "mdfried", "glow", "mdcat", "bat", "cat" }
 M.all_modes = { "tui", "pixel", "auto" }
@@ -607,6 +609,20 @@ function M.is_utf8(text)
   return true
 end
 
+-- The first non-empty line of a program's output, for use in a message: no terminal escapes or control
+-- characters, and at most `limit` bytes, cut between UTF-8 characters. nil when there is none.
+function M.first_line(text, limit)
+  local plain = (text or ""):gsub("\27%[[0-?]*[ -/]*[@-~]", "")
+    :gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", "")
+  local line = plain:match("[^\r\n]+")
+  if line == nil then return nil end
+  line = line:gsub("%c", " ")
+  if #line <= limit then return line end
+  local cut = limit
+  while cut > 0 and (line:byte(cut + 1) or 0) >= 128 and line:byte(cut + 1) < 192 do cut = cut - 1 end
+  return line:sub(1, cut) .. "..."
+end
+
 -- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
 function M.is_remote(ctx)
   return type(ctx) == "table" and ctx.server ~= nil
@@ -701,7 +717,7 @@ function M.read_clipboard(find_bin, exec_fn)
       end
       local detail = err
       if r ~= nil then
-        detail = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or ("exit " .. tostring(r.code))
+        detail = M.first_line((r.stderr ~= "" and r.stderr) or r.stdout, REASON_BYTES) or ("exit " .. tostring(r.code))
       end
       reasons[#reasons + 1] = tool.binary .. " (" .. tostring(detail or "failed") .. ")"
     end
@@ -836,8 +852,8 @@ local function make_probe(cfg, cwd)
           if r == nil then
             reason = "`" .. candidate .. "` did not start: " .. tostring(err)
           elseif not r.ok then
-            local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-            if #first > 90 then first = first:sub(1, 90) .. "..." end
+            local first = M.first_line((r.stderr ~= "" and r.stderr) or r.stdout, REASON_BYTES)
+              or "exit " .. tostring(r.code)
             reason = "`" .. candidate .. "` is present but does not run (" .. first .. ")"
           else
             hit.path, hit.reason = candidate, nil
@@ -970,7 +986,7 @@ local function list_markdown(ctx)
     -- rg exits 1 when nothing matched and 2 on errors. One dangling symlink or unreadable directory is
     -- an error too, and the rest of the list is still good.
     if r.code ~= 0 and r.code ~= 1 then
-      local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+      local first = M.first_line(r.stderr, 300) or "exit " .. tostring(r.code)
       if (r.stdout or "") == "" then error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0) end
       rex.log("warn", "rex-markdown: some files under " .. dir .. " could not be listed: " .. first)
     end

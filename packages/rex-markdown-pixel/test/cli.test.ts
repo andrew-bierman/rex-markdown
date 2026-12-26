@@ -133,6 +133,20 @@ describe("rex-markdown-pixel CLI", () => {
     }
   });
 
+  test("a relative XDG_DATA_HOME is ignored, not searched beside the document", () => {
+    const previous = process.env.XDG_DATA_HOME;
+    try {
+      for (const value of ["data", "./data", ""]) {
+        process.env.XDG_DATA_HOME = value;
+        expect(getPixelBootstrapDir()).toBe(path.join(os.homedir(), ".local", "share", "rex-pixel"));
+        expect(getRatChatPixelDir()).toBe(path.join(os.homedir(), ".local", "share", "rat-chat", "pixel"));
+      }
+    } finally {
+      if (previous !== undefined) process.env.XDG_DATA_HOME = previous;
+      else delete process.env.XDG_DATA_HOME;
+    }
+  });
+
   test("resolvePixelBinPath returns dist/bin.js when present and null otherwise", () => {
     fs.mkdirSync(CACHE_TMP, { recursive: true });
     const tmpPkg = fs.mkdtempSync(path.join(CACHE_TMP, "rxm-pixel-bin-"));
