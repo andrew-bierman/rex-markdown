@@ -856,5 +856,22 @@ test("panel_bounds rejects NaN, which fails every range comparison", function()
 end)
 
 
+test("a very wide width is passed as plain digits, not as 1e+15, which glow rejects", function()
+  local cfg = M.configure({ renderers = { "glow" }, width = 1e15, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  eq(r.argv, { "/bin/glow", "-p", "-w", "1000000000000000", FILE })
+end)
+
+test("search_dirs adds no home-relative directories when HOME is empty", function()
+  local dirs = M.search_dirs(M.configure(), "/usr/bin", "", { amber_prefix = "", xdg_data_home = "", prefix = "" })
+  eq(dirs, { "/usr/bin", "/opt/homebrew/bin", "/usr/local/bin", "/bin" })
+end)
+
+test("empty bin, theme and glob are rejected instead of becoming a binary named '', a blank flag, or match-all", function()
+  raises(function() M.configure({ bin = "" }) end, "bin")
+  raises(function() M.configure({ theme = "" }) end, "theme")
+  raises(function() M.configure({ glob = "" }) end, "glob")
+end)
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)
