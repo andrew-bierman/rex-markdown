@@ -252,8 +252,8 @@ function M.configure(user)
       end
     end
     local x, y, w, h = user.panel_bounds[1], user.panel_bounds[2], user.panel_bounds[3], user.panel_bounds[4]
-    -- NaN fails every comparison below, so it would otherwise pass as a valid bound.
-    if x ~= x or y ~= y or w ~= w or h ~= h or x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1 or y + h > 1 then
+    -- Written as a positive test so NaN, which fails every comparison, is rejected too.
+    if not (x >= 0 and y >= 0 and w > 0 and h > 0 and x + w <= 1 and y + h <= 1) then
       error("rex-markdown: setting `panel_bounds` must satisfy x >= 0, y >= 0, w > 0, h > 0, x + w <= 1, y + h <= 1", 0)
     end
     cfg.panel_bounds = copy_list(user.panel_bounds)
@@ -1264,7 +1264,12 @@ local function register()
       end
 
       local file = write_paste(text)
-      local out = open_file(ctx, file, args.renderer, { auto_reload = false, placement = args.placement })
+      local opened, out = pcall(open_file, ctx, file, args.renderer, { auto_reload = false, placement = args.placement })
+      if not opened then
+        -- No renderer or split: nothing shows this snapshot, and only a successful open prunes old ones.
+        os.remove(file)
+        error(out, 0)
+      end
       -- Only once the new snapshot is on screen, so a failure never costs an older one.
       prune_pastes(M.dirname(file), M.basename(file))
       out.source = source

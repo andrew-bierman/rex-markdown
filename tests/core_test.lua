@@ -718,6 +718,13 @@ test("configure defaults placement=auto, panel_bounds={0.1,0.06,0.8,0.88} and va
   raises(function() M.configure({ panel_bounds = { -0.1, 0.1, 0.5, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, -0.1, 0.5, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0, 0.5 } }) end, "panel_bounds")
+  -- NaN fails every comparison, so a negated range check would let it through.
+  local nan = 0 / 0
+  for i = 1, 4 do
+    local bounds = { 0.1, 0.1, 0.5, 0.5 }
+    bounds[i] = nan
+    raises(function() M.configure({ panel_bounds = bounds }) end, "panel_bounds")
+  end
   raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.5, 0.1, 0.6, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, 0.5, 0.5, 0.6 } }) end, "panel_bounds")

@@ -225,6 +225,9 @@ function runSetup(): number {
   const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
   if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
     const postRes = spawnSync("node", [postinstall], { cwd: dir, stdio: "inherit" });
+    if (postRes.error) {
+      throw new Error(`setup could not run node: ${postRes.error.message}`);
+    }
     if (postRes.status !== 0) {
       return postRes.status ?? 1;
     }
