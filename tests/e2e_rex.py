@@ -633,6 +633,21 @@ def mise_style_bun_shim_never_receives_login_dash_argv0():
         assert "not a valid shim" not in out, out
 
 
+@test
+def a_broken_renderers_message_is_readable_in_the_result():
+    tools = workdir("noisy-tools")
+    # Coloured, with a two-byte character across byte 90, where the reason is cut.
+    (tools / "noisy").write_text(f"#!/bin/sh\nprintf '\\033[31mxx{'é' * 80}\\033[0m\\n' >&2\nexit 1\n")
+    (tools / "noisy").chmod(0o755)
+    configure(f'{CAT}, renderer = "auto", bin = "{tools / "noisy"}"')
+    root = workdir("noisy")
+    (root / "a.md").write_text("# still opens\n")
+    with Session("noisy", root) as session:
+        out = session.do("md_open", "path=a.md")
+        assert out["renderer"] == "cat", out
+        assert "\ufffd" not in out["skipped"] and "\x1b" not in out["skipped"], repr(out["skipped"])
+
+
 def main():
     if sys.argv[1:] != ["--fixture"]:
         launcher = str(REPO / "tests/isolated-rex.py")

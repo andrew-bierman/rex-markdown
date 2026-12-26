@@ -1,12 +1,13 @@
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { defaultRehypePlugins, type StreamdownProps } from "streamdown";
 
-interface HastNode {
+export interface HastNode {
   type: string;
   tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
+  position?: { start: { line: number }; end: { line: number } };
 }
 
 const schema = {
@@ -50,6 +51,32 @@ export function rehypeHeadingIds() {
   };
 }
 
+/** A <pre> holding just a <code> is a code block; any other <pre> is preformatted text. */
+export function isCodeBlock(pre: HastNode | undefined): boolean {
+  const children = pre?.children?.filter((child) => child.type !== "text" || child.value?.trim());
+  return children?.length === 1 && children[0]!.tagName === "code";
+}
+
+/**
+ * Streamdown takes <code> for a block when its source spans several lines, so inline code that wraps
+ * became a block and a one-line block became inline. Set the positions by what the code really is.
+ * A block shows only plain text, so markup inside a raw <pre><code> is reduced to its text.
+ */
+export function rehypeCodeKind() {
+  return (tree: HastNode): void => {
+    const visit = (node: HastNode, inBlock: boolean): void => {
+      if (node.tagName === "code") {
+        const line = node.position?.start.line ?? 1;
+        node.position = { start: { line }, end: { line: inBlock ? line + 1 : line } };
+        if (inBlock) node.children = [{ type: "text", value: textOf(node) }];
+      }
+      const block = node.tagName === "pre" && isCodeBlock(node);
+      node.children?.forEach((child) => visit(child, block));
+    };
+    visit(tree, false);
+  };
+}
+
 /**
  * Streamdown's own list ends in rehype-harden, which drops node positions. Streamdown needs those to
  * tell a fenced block from inline code. It also sanitizes after KaTeX, which strips the math markup.
@@ -60,4 +87,5 @@ export const rehypePlugins = [
   [rehypeSanitize, schema],
   rehypeHeadingIds,
   defaultRehypePlugins.katex,
+  rehypeCodeKind,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;

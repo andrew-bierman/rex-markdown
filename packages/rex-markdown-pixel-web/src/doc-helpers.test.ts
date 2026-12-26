@@ -3,6 +3,7 @@ import {
   extractAuthToken,
   formatFileMeta,
   resolveLocalAssetUrl,
+  resolveLocalSrcSet,
   resolveThemeClass,
 } from "./lib/doc-helpers";
 
@@ -39,6 +40,17 @@ describe("doc-helpers", () => {
     expect(pathOf("images/%C3%BC.png")).toBe("images/ü.png");
     expect(pathOf("./a%23b.png?raw=true#frag")).toBe("a#b.png");
     expect(pathOf("100%.png")).toBe("100%.png");
+  });
+
+  test("resolveLocalSrcSet rewrites each candidate and keeps descriptors and commas inside URLs", () => {
+    const local = (name: string) => `/api/local-asset?path=${name}&token=tok`;
+    expect(resolveLocalSrcSet("a.png", "tok")).toBe(local("a.png"));
+    expect(resolveLocalSrcSet("a.png, b.png 2x", "tok")).toBe(`${local("a.png")}, ${local("b.png")} 2x`);
+    expect(resolveLocalSrcSet("data:image/png;base64,AA 1x,b.png 200w", "tok")).toBe(
+      `data:image/png;base64,AA 1x,${local("b.png")} 200w`,
+    );
+    expect(resolveLocalSrcSet("https://x.y/a,b.png 1x", "tok")).toBe("https://x.y/a,b.png 1x");
+    expect(resolveLocalSrcSet(undefined, "tok")).toBeUndefined();
   });
 
   test("extractAuthToken parses token from query string", () => {
