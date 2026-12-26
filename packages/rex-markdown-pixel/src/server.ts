@@ -179,6 +179,11 @@ export async function startMarkdownServer(
 
   let revision = 1;
   let current: DocSnapshot;
+  let lastRead = "";
+
+  function fileIdentity(stat: fs.Stats): string {
+    return [stat.dev, stat.ino, stat.mtimeMs, stat.size].join(":");
+  }
 
   function readDocFromDisk(): {
     content: string;
@@ -188,6 +193,7 @@ export async function startMarkdownServer(
     const target = fs.realpathSync(absFile);
     const stat = fs.statSync(target);
     const content = fs.readFileSync(target, "utf8");
+    lastRead = fileIdentity(stat);
     return {
       content,
       mtimeMs: stat.mtimeMs,
@@ -291,13 +297,19 @@ export async function startMarkdownServer(
     }
   }
 
-  function onPoll(): void {
-    scheduleRefresh();
-    attachFileWatcher();
+  // Compares with what was last read. fs.watchFile compares with its own first look, which comes after
+  // that read, so it would miss a change made in between.
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  function poll(): void {
+    fs.stat(absFile, (err, stat) => {
+      if (stopped || err || fileIdentity(stat) === lastRead) return;
+      scheduleRefresh();
+      attachFileWatcher();
+    });
   }
 
   if (watching && !isStdin) {
-    fs.watchFile(absFile, { interval: POLL_INTERVAL_MS }, onPoll);
+    pollTimer = setInterval(poll, POLL_INTERVAL_MS);
     let realTargetDir = docDir!;
     let targetBase = path.basename(absFile);
     try {
@@ -524,7 +536,7 @@ export async function startMarkdownServer(
     origin,
     stop(closeActiveConnections = true) {
       stopped = true;
-      if (watching) fs.unwatchFile(absFile, onPoll);
+      if (pollTimer) clearInterval(pollTimer);
       if (reloadTimer) clearTimeout(reloadTimer);
       if (fileWatcher) fileWatcher.close();
       if (dirWatcher) dirWatcher.close();

@@ -294,7 +294,8 @@ function resolvePixelAppEntry(): string {
 
 export function findJsRuntime(): string | null {
   const pathEnv = process.env.PATH ?? "";
-  const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
+  // The working directory is the document's, so a relative entry could run a file beside it.
+  const pathDirs = pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
   const candidates: string[] = [];
   for (const dir of pathDirs) {
     candidates.push(path.join(dir, "bun"), path.join(dir, "node"));

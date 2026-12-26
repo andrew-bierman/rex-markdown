@@ -748,6 +748,27 @@ test("resolve_placement chooses panel or split from config, adapter, and overrid
   raises(function() M.resolve_placement(auto_cfg, "pixel", 42) end, "placement")
 end)
 
+test("glow pages only when a pager can start, or the pane would show an error instead of the file", function()
+  local function argv(has_pager)
+    return M.resolve(M.configure({ renderers = { "glow" }, auto_reload = false }), probe_from(ALL), {
+      file = FILE, has_pager = function() return has_pager end,
+    }).argv
+  end
+  eq(argv(true), { "/bin/glow", "-p", FILE })
+  eq(argv(false), { "/bin/glow", FILE })
+end)
+
+test("search_dirs drops relative entries, which would resolve inside the document's directory", function()
+  local cfg = M.configure({ path_search = { "tools", "/abs/tools" } })
+  local dirs = M.search_dirs(cfg, ".:node_modules/.bin:/server/bin", "/home/u", { amber_prefix = "", xdg_data_home = "" })
+  local seen = {}
+  for _, dir in ipairs(dirs) do
+    assert(dir:sub(1, 1) == "/", "relative directory searched: " .. dir)
+    seen[dir] = true
+  end
+  assert(seen["/abs/tools"] and seen["/server/bin"], "absolute entries were dropped")
+end)
+
 test("an opened symlink is watched beside its target, and a leading # is escaped", function()
   local r = M.resolve(M.configure({ renderers = { "glow" } }), probe_from(ALL), {
     file = "/work/links/a.md", resolve_watch_path = function() return "/work/docs/#b.md", true end,

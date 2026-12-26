@@ -376,6 +376,47 @@ def picker_obeys_ignore_and_hidden_rules():
 
 
 @test
+def picker_ignores_the_users_ripgrep_config():
+    record = Path.home() / "picked-config"
+    rgrc = Path.home() / "ripgreprc"
+    rgrc.write_text("--hidden\n--glob=!docs/**\n")
+    root = workdir("rgconfig")
+    for name in ("top.md", "docs/plan.md", ".dot/d.md"):
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text("# doc\n")
+    configure(CAT, prelude=f"""local exec = rex.exec
+    rex.exec = function(argv, opts)
+      opts.env = {{ RIPGREP_CONFIG_PATH = "{rgrc}" }}
+      return exec(argv, opts)
+    end
+    rex.ui.pick = function(spec)
+      local f = io.open("{record}", "w")
+      for _, item in ipairs(spec.items) do f:write(item.id, "\\n") end
+      f:close()
+      return nil, "cancelled"
+    end""")
+    with Session("rgconfig", root) as session:
+        rex("do", "-s", session.id, "md_pick")
+    listed = sorted(str(Path(line).relative_to(root)) for line in record.read_text().splitlines())
+    assert listed == ["docs/plan.md", "top.md"], listed
+
+
+@test
+def glow_shows_the_document_without_a_pager():
+    glow = shutil.which("glow")
+    if glow is None:
+        print("SKIP glow is not installed")
+        return
+    configure(f'renderers = {{ "glow" }}, auto_reload = false, path_search = {{ "{Path(glow).resolve().parent}" }}')
+    root = workdir("no-pager")
+    (root / "a.md").write_text("# shown without less\n")
+    with Session("no-pager", root) as session:
+        out = session.do("md_open", "path=a.md")
+        assert out["renderer"] == "glow", out
+        session.shows(out["block_id"], "shown without less")
+
+
+@test
 def large_file_lists_fit_in_rexs_prompt():
     # The real rex.ui.pick: Rex checks the prompt's size before it looks for a client.
     configure(CAT)
@@ -506,6 +547,7 @@ def main():
     if sys.argv[1:] != ["--fixture"]:
         launcher = str(REPO / "tests/isolated-rex.py")
         os.environ["REX_SERVER_MINIMAL_PATH"] = "1"
+        os.environ["REX_SERVER_PAGER"] = "rxm-no-such-pager"  # as on a host without less
         os.execv(sys.executable, [sys.executable, "-I", launcher, sys.executable, "-I", __file__, "--fixture"])
     home = Path.home()
     socket = home / "rex.sock"

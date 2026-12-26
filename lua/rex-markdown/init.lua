@@ -43,6 +43,7 @@ local BUN_RENDER = "const args = process.argv.slice(1); const file = args.pop();
 --   flags             always passed, before everything else
 --   watch_flags       passed only when a watchexec wrapper is in play
 --   idle_flags        passed only when no watchexec wrapper is in play (for example glow's pager)
+--   idle_needs_pager  idle_flags start $PAGER, so they are dropped when it cannot start
 --   width_flag        flag taking a column count; width_zero says 0 is documented as valid
 --   width_arg         the width is a bare argument before the file, not a flag
 --   theme_flag        flag taking a theme or style name
@@ -71,6 +72,7 @@ M.adapters = {
   },
   glow = {
     binary = "glow", probe_args = { "--version" }, reload = "external", idle_flags = { "-p" },
+    idle_needs_pager = true,
     width_flag = "-w", width_zero = true, theme_flag = "-s",
   },
   mdcat = {
@@ -363,7 +365,9 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
       append(flags, adapter.watch_flags)
       reload, via = true, "watchexec"
     else
-      append(flags, adapter.idle_flags)
+      if not adapter.idle_needs_pager or opts.has_pager == nil or opts.has_pager() then
+        append(flags, adapter.idle_flags)
+      end
       if auto_reload then
         note = "reload is off: " .. name .. " cannot reload by itself and watchexec is unavailable ("
           .. tostring(why or "not found") .. ")"
@@ -492,7 +496,8 @@ end
 --   probe  function(adapter) -> absolute path, or nil plus a reason; injected so tests need no disk
 --   opts   file (absolute path), has_font_family (bool), only (renderer name or mode to force),
 --          auto_reload (optional bool override), resolve_watch_path (optional function(file)
---          returning the absolute watch path or nil, then whether file is itself a symlink)
+--          returning the absolute watch path or nil, then whether file is itself a symlink),
+--          has_pager (optional function() -> bool; a pager is assumed without it)
 -- Returns { ok = true, adapter, path, argv, reload, reload_via, reload_note, skipped } or
 -- { ok = false, skipped }. skipped is a list of { name, reason } in chain order.
 function M.resolve(cfg, probe, opts)
@@ -733,6 +738,12 @@ local function resolve_watch_path(file)
   end
 end
 
+-- glow runs $PAGER, or less, and prints only an error when that is missing.
+local function has_pager()
+  local r = rex.exec({ "/bin/sh", "-c", 'set -f; set -- ${PAGER:-less}; command -v "$1"' }, { timeout = 5 })
+  return r ~= nil and r.ok == true
+end
+
 local function file_is_large(file)
   -- find -size +Nk is POSIX; rounds up to whole kilobytes.
   local r = rex.exec({ "find", "-H", file, "-maxdepth", "0", "-size", "+" .. MAX_FILE_KB .. "k", "-print" }, { timeout = 5 })
@@ -746,8 +757,9 @@ function M.search_dirs(cfg, env_path, home_dir, env_opts)
   local amber_prefix = opts.amber_prefix ~= nil and opts.amber_prefix or os.getenv("AMBER_PREFIX")
   local xdg_data_home = opts.xdg_data_home ~= nil and opts.xdg_data_home or os.getenv("XDG_DATA_HOME")
   local prefix = opts.prefix ~= nil and opts.prefix or setup_prefix
+  -- Programs run in the document's directory, so a relative entry (PATH=.:...) could run a file beside it.
   local function add(dir)
-    if dir ~= nil and dir ~= "" and not seen[dir] then
+    if dir ~= nil and dir:sub(1, 1) == "/" and not seen[dir] then
       seen[dir] = true
       dirs[#dirs + 1] = dir
     end
@@ -913,8 +925,9 @@ local function list_markdown(ctx)
   if not rg then error("rex-markdown: cannot list files without ripgrep: " .. tostring(why), 0) end
   local function list(args)
     -- --follow lists symlinked files; -0 separates names with NUL so newlines in names survive. rg
-    -- still honours .gitignore, .ignore and hidden-file rules (see README).
-    local argv = { rg, "--files", "--follow", "-0" }
+    -- still honours .gitignore, .ignore and hidden-file rules (see README). --no-config: a
+    -- RIPGREP_CONFIG_PATH file with --hidden or --glob would change which files are listed.
+    local argv = { rg, "--no-config", "--files", "--follow", "-0" }
     append(argv, args)
     -- Lua reference, rex.exec with `cwd`
     local r = rex.exec(argv, { cwd = dir, timeout = 10 })
@@ -1052,6 +1065,7 @@ local function open_file(ctx, file, only, opts)
     auto_reload = opts and opts.auto_reload,
     theme = opts and opts.theme,
     resolve_watch_path = resolve_watch_path,
+    has_pager = has_pager,
   })
   if not result.ok then error(M.format_failure(result, file), 0) end
 
