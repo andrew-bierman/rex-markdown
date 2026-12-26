@@ -1049,7 +1049,8 @@ local function write_paste(text)
       claimed_pastes[file] = true -- before exec yields
       -- noclobber makes the create atomic across Lua states: `rex do` runs each action in its own, so
       -- two pastes in the same second must not both find the name free and overwrite each other.
-      local made = rex.exec({ "/bin/sh", "-c", 'set -C; : > "$1"', "sh", file }, { timeout = 5 })
+      -- umask 077 keeps the paste file private (0600) from creation.
+      local made = rex.exec({ "/bin/sh", "-c", 'umask 077; set -C; : > "$1"', "sh", file }, { timeout = 5 })
       if made ~= nil and made.ok then break end
       if not test_path("-e", file) then
         error("rex-markdown: could not create paste file " .. file, 0)
