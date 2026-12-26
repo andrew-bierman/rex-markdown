@@ -718,6 +718,13 @@ test("configure defaults placement=auto, panel_bounds={0.1,0.06,0.8,0.88} and va
   raises(function() M.configure({ panel_bounds = { -0.1, 0.1, 0.5, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, -0.1, 0.5, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0, 0.5 } }) end, "panel_bounds")
+  -- NaN fails every comparison, so a negated range check would let it through.
+  local nan = 0 / 0
+  for i = 1, 4 do
+    local bounds = { 0.1, 0.1, 0.5, 0.5 }
+    bounds[i] = nan
+    raises(function() M.configure({ panel_bounds = bounds }) end, "panel_bounds")
+  end
   raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.5, 0.1, 0.6, 0.5 } }) end, "panel_bounds")
   raises(function() M.configure({ panel_bounds = { 0.1, 0.5, 0.5, 0.6 } }) end, "panel_bounds")
@@ -746,6 +753,27 @@ test("resolve_placement chooses panel or split from config, adapter, and overrid
   -- Invalid override raises
   raises(function() M.resolve_placement(auto_cfg, "pixel", "bogus") end, "placement")
   raises(function() M.resolve_placement(auto_cfg, "pixel", 42) end, "placement")
+end)
+
+test("glow pages only when a pager can start, or the pane would show an error instead of the file", function()
+  local function argv(has_pager)
+    return M.resolve(M.configure({ renderers = { "glow" }, auto_reload = false }), probe_from(ALL), {
+      file = FILE, has_pager = function() return has_pager end,
+    }).argv
+  end
+  eq(argv(true), { "/bin/glow", "-p", FILE })
+  eq(argv(false), { "/bin/glow", FILE })
+end)
+
+test("search_dirs drops relative entries, which would resolve inside the document's directory", function()
+  local cfg = M.configure({ path_search = { "tools", "/abs/tools" } })
+  local dirs = M.search_dirs(cfg, ".:node_modules/.bin:/server/bin", "/home/u", { amber_prefix = "", xdg_data_home = "" })
+  local seen = {}
+  for _, dir in ipairs(dirs) do
+    assert(dir:sub(1, 1) == "/", "relative directory searched: " .. dir)
+    seen[dir] = true
+  end
+  assert(seen["/abs/tools"] and seen["/server/bin"], "absolute entries were dropped")
 end)
 
 test("an opened symlink is watched beside its target, and a leading # is escaped", function()
@@ -799,6 +827,22 @@ test("pixel is probed for its GUI runtime, not only its binary", function()
   M.resolve_pixel(M.configure({}), function(adapter) seen = adapter.probe_args end, { file = FILE })
   eq(seen, { "--version", "--require-runtime" })
 end)
+
+test("parse_last trusts only an absolute path and keeps newlines inside a name", function()
+  eq(M.parse_last("/work/a.md\n"), "/work/a.md")
+  eq(M.parse_last("/work/a\nb.md\n"), "/work/a\nb.md")
+  eq(M.parse_last("relative/a.md\n"), nil)
+  eq(M.parse_last(""), nil)
+  eq(M.parse_last("\n"), nil)
+  eq(M.parse_last(nil), nil)
+  eq(M.parse_last("/work/a\0b.md\n"), nil)
+end)
+
+test("panel_bounds rejects NaN, which fails every range comparison", function()
+  raises(function() M.configure({ panel_bounds = { 0 / 0, 0.1, 0.5, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 / 0 } }) end, "panel_bounds")
+end)
+
 
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)

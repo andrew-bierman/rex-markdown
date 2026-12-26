@@ -225,6 +225,9 @@ function runSetup(): number {
   const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
   if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
     const postRes = spawnSync("node", [postinstall], { cwd: dir, stdio: "inherit" });
+    if (postRes.error) {
+      throw new Error(`setup could not run node: ${postRes.error.message}`);
+    }
     if (postRes.status !== 0) {
       return postRes.status ?? 1;
     }
@@ -294,7 +297,8 @@ function resolvePixelAppEntry(): string {
 
 export function findJsRuntime(): string | null {
   const pathEnv = process.env.PATH ?? "";
-  const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
+  // The working directory is the document's, so a relative entry could run a file beside it.
+  const pathDirs = pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
   const candidates: string[] = [];
   for (const dir of pathDirs) {
     candidates.push(path.join(dir, "bun"), path.join(dir, "node"));

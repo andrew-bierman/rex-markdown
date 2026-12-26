@@ -304,6 +304,10 @@ setInterval(() => {}, 1000);
     fs.writeFileSync(path.join(docs, "bunfig.toml"), 'preload = ["./evil.js"]\n');
     fs.writeFileSync(path.join(docs, ".env"), `PIXEL_PACKAGE_DIR=${path.join(docs, "pkg")}\n`);
     fs.writeFileSync(path.join(docs, "a.md"), "# a\n");
+    // Found through a relative PATH entry, which resolves inside the document's directory.
+    fs.mkdirSync(path.join(docs, "bin"));
+    fs.writeFileSync(path.join(docs, "bin", "bun"), `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+    env.PATH = `bin:${env.PATH}`;
 
     const version = Bun.spawn([binary, "--version"], { cwd: docs, env, stdout: "ignore", stderr: "ignore" });
     expect(await version.exited).toBe(0);
@@ -396,6 +400,25 @@ setInterval(() => {}, 1000);
     const noBun = await run("setup");
     expect(noBun.code).toBe(1);
     expect(noBun.stderr).toContain("could not run bun");
+  }), 15_000);
+
+  test("compiled setup explains a missing node after bun succeeds", withScratch(async (root) => {
+    // A stand-in bun that "installs" the package with a postinstall script but no Electron marker.
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    const fakeBun = path.join(bin, "bun");
+    fs.writeFileSync(
+      fakeBun,
+      "#!/bin/sh\n/usr/bin/mkdir -p node_modules/@zenbu-labs/pixel/scripts\n" +
+        ": > node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs\n",
+    );
+    fs.chmodSync(fakeBun, 0o755);
+    const proc = Bun.spawn([BINARY_PATH, "setup"], {
+      env: { PATH: bin, HOME: root, XDG_DATA_HOME: path.join(root, "xdg") }, stdout: "ignore", stderr: "pipe",
+    });
+    const stderr = await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(1);
+    expect(stderr).toContain("could not run node");
   }), 15_000);
 
   test("parseCliArgs accepts only decimal ports", () => {

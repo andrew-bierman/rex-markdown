@@ -55,7 +55,8 @@ under a stock Lua 5.1. The bottom half registers the actions and is the only cod
   gitignored directories reloading. Glob characters in a file name are escaped; a name ending in a tab or newline falls back to `-w FILE`.
   Confirmed: appending to a file, and replacing it by rename, both re-render within 10 seconds.
 - **`glow` is a pager only when nothing watches it.** Under `watchexec` it runs as `glow FILE` so the restart
-  re-renders cleanly. Without reload it runs `glow -p FILE`.
+  re-renders cleanly. Without reload it runs `glow -p FILE`, or `glow FILE` when the pager (`$PAGER`, else `less`) is missing:
+  `glow -p` then prints only an error (confirmed with glow 3.0.0).
 - **watchexec runs with `--shell=none`.** By default it joins the command into one string and runs it through a shell, so a file named `a;touch x.md` executed code (reproduced with watchexec 2.8.0). With `--shell=none` each argv element goes to execvp. A smoke case covers it.
 - **Absolute binary paths, no shell.** The pane runs with `shell = "none"`, so `PATH` is the server's, which
   lacks mise installs. Binaries are found by looking in the `path_search` setting, the mise shims directory,

@@ -64,6 +64,8 @@ def run(root, binary, fixture):
     server_env = dict(env)
     if os.environ.get("REX_SERVER_MINIMAL_PATH") == "1":
         server_env["PATH"] = "/usr/bin:/bin"
+    if "REX_SERVER_PAGER" in os.environ:
+        server_env["PAGER"] = os.environ["REX_SERVER_PAGER"]
 
     require_unreachable()
     with (root / "rex.log").open("w+") as log:
