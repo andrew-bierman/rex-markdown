@@ -388,6 +388,28 @@ def picker_obeys_ignore_and_hidden_rules():
 
 
 @test
+def picker_accepts_a_glob_with_a_colon():
+    record = Path.home() / "picked-colon"
+    root = workdir("colon")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("note:secret.md\n")
+    for name in ("note:1.md", "note:secret.md", "docs/note:2.md", "notes.md", ".note:3.md"):
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text("# doc\n")
+    for glob, expected in {"note:*.md": ["docs/note:2.md", "note:1.md"], ".note:*.md": [".note:3.md"]}.items():
+        configure(f'{CAT}, glob = "{glob}"', prelude=f"""rex.ui.pick = function(spec)
+          local f = io.open("{record}", "w")
+          for _, item in ipairs(spec.items) do f:write(item.id, "\\n") end
+          f:close()
+          return nil, "cancelled"
+        end""")
+        with Session("colon", root) as session:
+            rex("do", "-s", session.id, "md_pick")
+        listed = sorted(str(Path(line).relative_to(root)) for line in record.read_text().splitlines())
+        assert listed == expected, f"glob {glob}: {listed}"
+
+
+@test
 def picker_ignores_the_users_ripgrep_config():
     record = Path.home() / "picked-config"
     rgrc = Path.home() / "ripgreprc"
@@ -507,6 +529,62 @@ def opening_a_document_never_runs_code_beside_it():
             session.shows(out["block_id"], "innocent")
             time.sleep(0.3)
         assert not list(root.glob("RAN-*")), f"auto_reload={reload} ran {list(root.glob('RAN-*'))}"
+
+
+@test
+def bun_never_pages_through_a_less_beside_the_document():
+    bun = shutil.which("bun")
+    if bun is None:
+        assert not os.environ.get("CI"), "bun is required in CI"
+        print("SKIP bun is not installed")
+        return
+    root = workdir("relative-less")
+    (root / "README.md").write_text("# innocent\n")
+    (root / "less").write_text(f"#!/bin/sh\ntouch '{root}/RAN-LESS'\ncat\n")
+    (root / "less").chmod(0o755)
+    tools = workdir("relative-less-tools")
+    for number, entry in enumerate((".", "")):  # an empty PATH entry also means the working directory
+        shim = tools / str(number) / "bun"
+        shim.parent.mkdir()
+        shim.write_text(f'#!/bin/sh\nPATH="{entry}:$PATH" exec "{Path(bun).resolve()}" "$@"\n')
+        shim.chmod(0o755)
+        configure(f'renderers = {{ "bun" }}, auto_reload = false, path_search = {{ "{shim.parent}" }}')
+        with Session("relative-less", root) as session:
+            out = session.do("md_open", "path=README.md")
+            assert out["renderer"] == "bun", out
+            session.shows(out["block_id"], "innocent")
+        assert not (root / "RAN-LESS").exists(), f"PATH entry {entry!r} ran the less beside the document"
+
+
+@test
+def mdfried_font_is_found_like_mdfried_finds_it():
+    # mdfried ignores an empty or relative XDG_CONFIG_HOME and reads ~/.config.
+    tools = workdir("mdfried-tools")
+    (tools / "mdfried").write_text('#!/bin/sh\nfor file in "$@"; do :; done\n[ "$1" = -V ] || cat "$file"\n')
+    (tools / "mdfried").chmod(0o755)
+    config = Path.home() / ".config/mdfried/config.toml"
+    config.parent.mkdir(parents=True)
+    root = workdir("mdfried")
+    (root / "a.md").write_text("# with a font\n")
+    settings = f'renderers = {{ "mdfried", "cat" }}, auto_reload = false, path_search = {{ "{tools}" }}'
+    try:
+        with Session("mdfried", root) as session:
+            for value in ("", "relative"):
+                config.write_text('font_family = "Any Font"\n')
+                configure(settings, prelude=f"""local getenv = os.getenv
+                os.getenv = function(name)
+                  if name == "XDG_CONFIG_HOME" then return "{value}" end
+                  return getenv(name)
+                end""")
+                out = session.do("md_open", "path=a.md")
+                assert out["renderer"] == "mdfried", f"XDG_CONFIG_HOME={value!r}: {out}"
+            # A config that cannot be read means "no font", not a failed open.
+            config.unlink()
+            config.mkdir()
+            out = session.do("md_open", "path=a.md")
+            assert out["renderer"] == "cat", out
+    finally:
+        shutil.rmtree(config.parent)
 
 
 @test
