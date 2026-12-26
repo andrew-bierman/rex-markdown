@@ -252,7 +252,8 @@ function M.configure(user)
       end
     end
     local x, y, w, h = user.panel_bounds[1], user.panel_bounds[2], user.panel_bounds[3], user.panel_bounds[4]
-    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1 or y + h > 1 then
+    -- NaN fails every comparison below, so it would otherwise pass as a valid bound.
+    if x ~= x or y ~= y or w ~= w or h ~= h or x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1 or y + h > 1 then
       error("rex-markdown: setting `panel_bounds` must satisfy x >= 0, y >= 0, w > 0, h > 0, x + w <= 1, y + h <= 1", 0)
     end
     cfg.panel_bounds = copy_list(user.panel_bounds)
@@ -602,6 +603,16 @@ function M.is_remote(ctx)
   return type(ctx) == "table" and ctx.server ~= nil
 end
 
+-- Read the state file's text back into a path. Only an absolute path is trusted: a relative one would
+-- resolve against whatever directory the server happens to run in and could open an unrelated file.
+function M.parse_last(text)
+  if type(text) ~= "string" then return nil end
+  -- The whole text, not its first line: a file name may contain a newline.
+  local path = text:gsub("\n$", "")
+  if path:sub(1, 1) ~= "/" or path:find("\0", 1, true) then return nil end
+  return path
+end
+
 function M.is_blank(text)
   return type(text) ~= "string" or text:match("^%s*$") ~= nil
 end
@@ -849,10 +860,9 @@ local function read_last()
   if last_unsaved then return last_file end
   local f = io.open(state_dir() .. "/last", "r")
   if not f then return last_file end
-  -- The whole file, not its first line: a file name may contain a newline.
-  local path = (f:read("*a") or ""):gsub("\n$", "")
+  local path = M.parse_last(f:read("*a"))
   f:close()
-  if path ~= "" then last_file = path end
+  if path then last_file = path end
   return last_file
 end
 
@@ -860,14 +870,23 @@ local function remember(file)
   last_file, last_unsaved = file, true
   -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
   local r = rex.exec({ "mkdir", "-p", state_dir() }, { timeout = 5 })
-  local f = r and r.ok and io.open(state_dir() .. "/last", "w")
-  if not f then
+  -- Write a sibling and rename it over the state file: a reader in another Lua state (`rex do`) never
+  -- sees a truncated file, and two writers never interleave.
+  local final = state_dir() .. "/last"
+  local tmp = string.format("%s.%d.%s", final, os.time(), tostring({}):match("0x(%x+)") or "x")
+  local f = r and r.ok and io.open(tmp, "w")
+  local saved = false
+  if f then
+    local wrote = f:write(file, "\n")
+    local closed = f:close()
+    saved = wrote and closed and os.rename(tmp, final)
+    if not saved then os.remove(tmp) end
+  end
+  if not saved then
     -- Lua reference, rex.log
     rex.log("warn", "rex-markdown: could not record the last file under " .. state_dir())
     return
   end
-  f:write(file, "\n")
-  f:close()
   last_unsaved = false
 end
 
@@ -1027,14 +1046,23 @@ local function write_paste(text)
   local file, suffix = dir .. "/" .. M.paste_filename(now), 0
   while true do
     if not claimed_pastes[file] then
-      claimed_pastes[file] = true -- before test_path yields
-      if not test_path("-e", file) then break end
+      claimed_pastes[file] = true -- before exec yields
+      -- noclobber makes the create atomic across Lua states: `rex do` runs each action in its own, so
+      -- two pastes in the same second must not both find the name free and overwrite each other.
+      -- umask 077 keeps the paste file private (0600) from creation.
+      local made = rex.exec({ "/bin/sh", "-c", 'umask 077; set -C; : > "$1"', "sh", file }, { timeout = 5 })
+      if made ~= nil and made.ok then break end
+      if not test_path("-e", file) then
+        error("rex-markdown: could not create paste file " .. file, 0)
+      end
     end
     suffix = suffix + 1
+    if suffix > 999 then error("rex-markdown: too many pastes in one second under " .. dir, 0) end
     file = dir .. "/" .. M.paste_filename(now, suffix)
   end
   local f, err = io.open(file, "w")
   if not f then
+    os.remove(file)
     error("rex-markdown: could not write paste file " .. file .. ": " .. tostring(err), 0)
   end
   -- A full disk may only show up when the buffer is flushed by close.

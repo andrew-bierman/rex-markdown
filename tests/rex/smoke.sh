@@ -357,6 +357,29 @@ else
   bad "picker selection from invoking pane" "$out"
 fi
 
+# 9b. Pastes: two concurrent `rex do` runs (separate Lua states) in one second must not share a file,
+# and a relative path in the state file must never be reopened.
+make_init paste "require('rex-markdown').setup{ renderers = { 'cat' }, auto_reload = false }"
+rm -rf "$HOME/.cache/rex-markdown/pastes"
+rexdo paste md_paste text="# paste-one" > "$SCRATCH/paste-a.out" &
+rexdo paste md_paste text="# paste-two" > "$SCRATCH/paste-b.out" &
+wait
+pa=$(grep '^{' "$SCRATCH/paste-a.out" | jq -r '.path // empty' 2>/dev/null)
+pb=$(grep '^{' "$SCRATCH/paste-b.out" | jq -r '.path // empty' 2>/dev/null)
+if [ -n "$pa" ] && [ -n "$pb" ] && [ "$pa" != "$pb" ] && grep -qx '# paste-one' "$pa" && grep -qx '# paste-two' "$pb"; then
+  ok "concurrent pastes get distinct files and neither overwrites the other"
+else
+  bad "concurrent pastes" "$(cat "$SCRATCH/paste-a.out" "$SCRATCH/paste-b.out")"
+fi
+before=$(block_count)
+printf 'relative/stale.md\n' > "$HOME/.cache/rex-markdown/last"
+out=$(rexdo paste md_reopen)
+if echo "$out" | grep -q 'no previous file' && [ "$(block_count)" -eq "$before" ]; then
+  ok "md_reopen ignores a relative path in the state file"
+else
+  bad "md_reopen with a relative state file" "$out"
+fi
+
 # 10. Cleanup check happens after the trap kills the session; do it explicitly here too.
 rex session kill "$SESSION" >/dev/null 2>&1 && SESSION=""
 left=$(rex ls 2>/dev/null | grep -c "$LABEL")
