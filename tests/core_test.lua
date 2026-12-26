@@ -821,5 +821,21 @@ test("pixel is probed for its GUI runtime, not only its binary", function()
   eq(seen, { "--version", "--require-runtime" })
 end)
 
+test("parse_last trusts only an absolute path and keeps newlines inside a name", function()
+  eq(M.parse_last("/work/a.md\n"), "/work/a.md")
+  eq(M.parse_last("/work/a\nb.md\n"), "/work/a\nb.md")
+  eq(M.parse_last("relative/a.md\n"), nil)
+  eq(M.parse_last(""), nil)
+  eq(M.parse_last("\n"), nil)
+  eq(M.parse_last(nil), nil)
+  eq(M.parse_last("/work/a\0b.md\n"), nil)
+end)
+
+test("panel_bounds rejects NaN, which fails every range comparison", function()
+  raises(function() M.configure({ panel_bounds = { 0 / 0, 0.1, 0.5, 0.5 } }) end, "panel_bounds")
+  raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 / 0 } }) end, "panel_bounds")
+end)
+
+
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)
