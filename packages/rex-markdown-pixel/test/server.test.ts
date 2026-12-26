@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -236,6 +236,29 @@ describe("markdown server", () => {
 
     fs.writeFileSync(path.join(root, "b", "t.md"), "target b, edited");
     await waitForContent("target b, edited");
+  }, 15_000);
+
+  test("notices a change made between the first read and the first poll", async () => {
+    const root = makeTempDir("rxm-early-");
+    for (const dir of ["link", "a", "b"]) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, "a", "t.md"), "target a");
+    fs.writeFileSync(path.join(root, "b", "t.md"), "target b!");
+    const link = path.join(root, "link", "L.md");
+    fs.symlinkSync("../a/t.md", link);
+    fs.symlinkSync("../b/t.md", `${link}.new`);
+
+    const read = fs.readFileSync;
+    const spy = spyOn(fs, "readFileSync").mockImplementationOnce(((...args: Parameters<typeof read>) => {
+      const content = read(...args);
+      fs.renameSync(`${link}.new`, link);
+      return content;
+    }) as typeof read);
+    try {
+      activeServer = await startMarkdownServer({ filePath: link, debounceMs: 20 });
+    } finally {
+      spy.mockRestore();
+    }
+    await waitForContent("target b!");
   }, 15_000);
 
   test("reloads while a document is being written to continuously", async () => {

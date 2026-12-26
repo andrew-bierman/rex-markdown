@@ -304,6 +304,10 @@ setInterval(() => {}, 1000);
     fs.writeFileSync(path.join(docs, "bunfig.toml"), 'preload = ["./evil.js"]\n');
     fs.writeFileSync(path.join(docs, ".env"), `PIXEL_PACKAGE_DIR=${path.join(docs, "pkg")}\n`);
     fs.writeFileSync(path.join(docs, "a.md"), "# a\n");
+    // Found through a relative PATH entry, which resolves inside the document's directory.
+    fs.mkdirSync(path.join(docs, "bin"));
+    fs.writeFileSync(path.join(docs, "bin", "bun"), `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+    env.PATH = `bin:${env.PATH}`;
 
     const version = Bun.spawn([binary, "--version"], { cwd: docs, env, stdout: "ignore", stderr: "ignore" });
     expect(await version.exited).toBe(0);
