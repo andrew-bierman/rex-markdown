@@ -27,6 +27,7 @@ M.version = "0.4.4"
 -- Bun runs `preload` scripts from a bunfig.toml in its working directory and loads .env there, where a
 -- LESSOPEN would run a command through less. The pane starts in the document's directory, so without
 -- these flags opening a README could run code that sits beside it. The probe needs them too.
+-- For the same reason `less` is looked up only in the absolute PATH entries.
 local BUN_ISOLATED = { "--config=/dev/null", "--env-file=/dev/null" }
 local BUN_RENDER = "const args = process.argv.slice(1); const file = args.pop(); "
   .. "const columns = Number(args[0]) || process.stdout.columns || 80; "
@@ -63,7 +64,7 @@ M.adapters = {
     watch_flags = { "-e", BUN_RENDER .. "process.stdout.write(out);" },
     idle_flags = {
       "-e",
-      BUN_RENDER .. 'const less = Bun.which("less"); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
+      BUN_RENDER .. 'const less = Bun.which("less", { PATH: (process.env.PATH ?? "").split(":").filter((dir) => dir.startsWith("/")).join(":") }); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
     },
   },
   mdfried = {
@@ -466,9 +467,12 @@ function M.list_args(glob)
   local _, opening = name:gsub("{", "")
   local _, closing = name:gsub("}", "")
   if opening ~= closing then name = "*" end -- the last slash was inside a {a/b,c} group
+  local drop_hidden = name:sub(1, 1) ~= "."
+  local colon = name:find(":", 1, true) ~= nil
+  if colon then name = "*" end -- ripgrep splits a type definition at every colon and has no escape
   local lists = { { "--type-add", "rxm:" .. name, "-t", "rxm" } }
-  if glob:find("/", 1, true) then lists[2] = { "-g", glob } end
-  return lists, name:sub(1, 1) ~= "."
+  if colon or glob:find("/", 1, true) then lists[2] = { "-g", glob } end
+  return lists, drop_hidden
 end
 
 -- Build picker items for `files` under `dir`, stopping before either of Rex's limits on a prompt.
@@ -844,10 +848,12 @@ local function make_probe(cfg, cwd)
 end
 
 local function mdfried_has_font_family()
-  local base = os.getenv("XDG_CONFIG_HOME") or (home() .. "/.config")
+  local base = os.getenv("XDG_CONFIG_HOME") or ""
+  -- As mdfried does: an empty or relative value counts as unset.
+  if base:sub(1, 1) ~= "/" then base = home() .. "/.config" end
   local f = io.open(base .. "/mdfried/config.toml", "r")
   if not f then return false end
-  local text = f:read("*a")
+  local text = f:read("*a") or "" -- nil when it is a directory
   f:close()
   for line in text:gmatch("[^\r\n]+") do
     if line:match("^%s*font_family%s*=") then return true end
