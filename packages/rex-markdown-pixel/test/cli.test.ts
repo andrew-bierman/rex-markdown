@@ -406,10 +406,12 @@ setInterval(() => {}, 1000);
     // A stand-in bun that "installs" the package with a postinstall script but no Electron marker.
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
+    const mkdirBin = Bun.which("mkdir");
+    if (!mkdirBin) throw new Error("mkdir not found in PATH");
     const fakeBun = path.join(bin, "bun");
     fs.writeFileSync(
       fakeBun,
-      "#!/bin/sh\n/usr/bin/mkdir -p node_modules/@zenbu-labs/pixel/scripts\n" +
+      `#!/bin/sh\n${JSON.stringify(mkdirBin)} -p node_modules/@zenbu-labs/pixel/scripts\n` +
         ": > node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs\n",
     );
     fs.chmodSync(fakeBun, 0o755);
