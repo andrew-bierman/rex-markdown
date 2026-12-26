@@ -335,6 +335,18 @@ def rejected_paste_leaves_no_snapshot():
 
 
 @test
+def paste_without_a_usable_renderer_leaves_no_snapshot():
+    # mdfried is skipped without a configured header font, which the throwaway HOME never has.
+    configure('renderers = { "mdfried" }, auto_reload = false')
+    pastes = Path.home() / ".cache/rex-markdown/pastes"
+    with Session("no-renderer-paste", workdir("no-renderer-paste")) as session:
+        before = sorted(pastes.iterdir()) if pastes.exists() else []
+        session.refuse("md_paste", "text=# orphan", expect="no usable renderer")
+        after = sorted(pastes.iterdir()) if pastes.exists() else []
+        assert after == before, f"a failed paste left a snapshot behind: {set(after) - set(before)}"
+
+
+@test
 def deleted_working_directory_is_named_as_missing():
     configure(CAT)
     root = workdir("deleted")

@@ -402,6 +402,25 @@ setInterval(() => {}, 1000);
     expect(noBun.stderr).toContain("could not run bun");
   }), 15_000);
 
+  test("compiled setup explains a missing node after bun succeeds", withScratch(async (root) => {
+    // A stand-in bun that "installs" the package with a postinstall script but no Electron marker.
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    const fakeBun = path.join(bin, "bun");
+    fs.writeFileSync(
+      fakeBun,
+      "#!/bin/sh\n/usr/bin/mkdir -p node_modules/@zenbu-labs/pixel/scripts\n" +
+        ": > node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs\n",
+    );
+    fs.chmodSync(fakeBun, 0o755);
+    const proc = Bun.spawn([BINARY_PATH, "setup"], {
+      env: { PATH: bin, HOME: root, XDG_DATA_HOME: path.join(root, "xdg") }, stdout: "ignore", stderr: "pipe",
+    });
+    const stderr = await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(1);
+    expect(stderr).toContain("could not run node");
+  }), 15_000);
+
   test("parseCliArgs accepts only decimal ports", () => {
     expect(parseCliArgs(["serve", "a.md", "--port", "8080"]).port).toBe(8080);
     for (const port of ["", " ", "0x1F90", "1e4", "-1", "65536"]) {
