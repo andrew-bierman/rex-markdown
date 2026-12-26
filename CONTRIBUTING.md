@@ -18,4 +18,9 @@ Rex docs this uses:
 
 # Releasing
 
-Bump `M.version` in [lua/rex-markdown/init.lua](lua/rex-markdown/init.lua) in a PR. After it merges and every workflow passes on `main`, the `release` job tags that commit `vX.Y.Z` and publishes a GitHub release with generated notes. It also starts the Pixel UI build for the tag. `install.sh` and Amber version ranges pick up the new tag, so merge a bump only when `main` is ready to ship.
+Nobody edits a version number. When a merge to `main` contains a fix or a feature and every workflow passes on that commit, [version.yml](.github/workflows/version.yml) tags the next version and starts [release.yml](.github/workflows/release.yml), which publishes the GitHub release. It also starts the Pixel UI build for the tag. `install.sh` picks up the new tag, so merge only what is ready to ship.
+
+- A feature or a breaking change raises the minor number, and any other change that ships raises the patch. Merges with only docs, tests or CI commits release nothing. The commit subjects decide: see the [table](https://github.com/andrew-bierman/.github#versionyml).
+- `M.version` in [lua/rex-markdown/init.lua](lua/rex-markdown/init.lua) reads `0.0.0` on branches, and the real number in the tag. A copy that reports `0.0.0` was installed from a branch.
+- To choose the next number yourself, raise `start` in [version.json](.github/version.json) in a PR.
+- Below 1.0, an Amber range such as `^0.4.0` picks up fixes in 0.4.x but not 0.5.0. After a minor release, raise the range in the README.

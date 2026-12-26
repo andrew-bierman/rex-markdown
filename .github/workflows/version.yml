@@ -1,0 +1,18 @@
+# A merge to main tags the next version once every workflow passes on that commit.
+# See CONTRIBUTING.md, "Releasing".
+name: Version
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    permissions:
+      contents: write # push the tag
+      actions: write # read the runs in wait_for and start the workflows under dispatch
+    uses: andrew-bierman/.github/.github/workflows/version.yml@main
+    with:
+      wait_for: ci.yml release-checks.yml pixel-ui.yml
