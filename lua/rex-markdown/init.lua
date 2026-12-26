@@ -200,6 +200,7 @@ function M.configure(user)
   end
   if user.theme ~= nil then
     require_type("theme", user.theme, "string")
+    if user.theme == "" then error("rex-markdown: setting `theme` must not be empty", 0) end
     cfg.theme = user.theme
   end
   if user.auto_reload ~= nil then
@@ -208,6 +209,7 @@ function M.configure(user)
   end
   if user.glob ~= nil then
     require_type("glob", user.glob, "string")
+    if user.glob == "" then error("rex-markdown: setting `glob` must not be empty", 0) end
     cfg.glob = user.glob
   end
   if user.root ~= nil then
@@ -232,6 +234,7 @@ function M.configure(user)
   end
   if user.bin ~= nil then
     require_type("bin", user.bin, "string")
+    if user.bin == "" then error("rex-markdown: setting `bin` must not be empty", 0) end
     local home = os.getenv("HOME") or ""
     cfg.bin = M.expand_home(user.bin, home)
   end
@@ -377,11 +380,13 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
     end
   end
 
+  -- tostring turns 1e15 into "1e+15", which no renderer parses as a column count.
+  local columns = cfg.width ~= nil and string.format("%.0f", cfg.width) or nil
   if cfg.width ~= nil and adapter.width_flag and (cfg.width > 0 or adapter.width_zero) then
-    append(flags, { adapter.width_flag, tostring(cfg.width) })
+    append(flags, { adapter.width_flag, columns })
   end
   if cfg.width ~= nil and cfg.width > 0 and adapter.width_arg then
-    append(flags, { tostring(cfg.width) })
+    append(flags, { columns })
   end
   if cfg.theme ~= nil and adapter.theme_flag then
     append(flags, { adapter.theme_flag, cfg.theme })
@@ -785,10 +790,13 @@ function M.search_dirs(cfg, env_path, home_dir, env_opts)
   if h ~= "" then add(h .. "/.local/share/rex/plugins/.amber/bin") end
   if prefix and prefix ~= "" then add(prefix .. "/bin") end
   -- mise, Homebrew (Apple Silicon) and user-local installs are not on a launchd server's minimal PATH.
-  add(h .. "/.local/share/mise/shims")
-  add(h .. "/.local/bin")
-  add(h .. "/.cargo/bin")
-  add(h .. "/.bun/bin")
+  -- Without HOME these would name directories at the filesystem root.
+  if h ~= "" then
+    add(h .. "/.local/share/mise/shims")
+    add(h .. "/.local/bin")
+    add(h .. "/.cargo/bin")
+    add(h .. "/.bun/bin")
+  end
   for d in (env_path ~= nil and env_path or (os.getenv("PATH") or "")):gmatch("[^:]+") do add(d) end
   add("/opt/homebrew/bin")
   add("/usr/local/bin")
