@@ -361,7 +361,20 @@ export async function startMarkdownServer(
     return { ok: true };
   }
 
-  const server = Bun.serve({
+  // The poll timer and watchers above are already running; a listener that cannot start (port in use)
+  // must not leave them behind to keep the process alive.
+  function releaseWatchers(): void {
+    stopped = true;
+    if (pollTimer) clearInterval(pollTimer);
+    if (reloadTimer) clearTimeout(reloadTimer);
+    if (fileWatcher) fileWatcher.close();
+    if (dirWatcher) dirWatcher.close();
+    listeners.clear();
+  }
+
+  let server: ReturnType<typeof Bun.serve>;
+  try {
+    server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
     idleTimeout: 255,
@@ -523,7 +536,11 @@ export async function startMarkdownServer(
         },
       );
     },
-  });
+    });
+  } catch (err) {
+    releaseWatchers();
+    throw err;
+  }
 
   const port = server.port ?? 0;
   const origin = `http://127.0.0.1:${port}`;
@@ -535,12 +552,7 @@ export async function startMarkdownServer(
     url,
     origin,
     stop(closeActiveConnections = true) {
-      stopped = true;
-      if (pollTimer) clearInterval(pollTimer);
-      if (reloadTimer) clearTimeout(reloadTimer);
-      if (fileWatcher) fileWatcher.close();
-      if (dirWatcher) dirWatcher.close();
-      listeners.clear();
+      releaseWatchers();
       server.stop(closeActiveConnections);
     },
   };
