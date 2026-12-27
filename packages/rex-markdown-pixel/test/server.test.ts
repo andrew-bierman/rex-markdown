@@ -28,6 +28,38 @@ afterEach(() => {
 });
 
 describe("markdown server", () => {
+  test("releases its poll timer and watchers when the listener cannot start", async () => {
+    const dir = makeTempDir("rxm-srv-");
+    const file = path.join(dir, "README.md");
+    fs.writeFileSync(file, "# Busy port\n", "utf8");
+    const blocker = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("busy") });
+    const started: unknown[] = [];
+    const cleared = new Set<unknown>();
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    const setSpy = spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+      const timer = realSet(...args);
+      started.push(timer);
+      return timer;
+    }) as typeof setInterval);
+    const clearSpy = spyOn(globalThis, "clearInterval").mockImplementation(((timer?: Parameters<typeof clearInterval>[0]) => {
+      cleared.add(timer);
+      return realClear(timer);
+    }) as typeof clearInterval);
+    try {
+      await expect(startMarkdownServer({ filePath: file, port: blocker.port })).rejects.toThrow();
+      expect(started.length).toBeGreaterThan(0);
+      for (const timer of started) {
+        expect(cleared.has(timer)).toBe(true);
+        realClear(timer as Parameters<typeof clearInterval>[0]);
+      }
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+      blocker.stop(true);
+    }
+  });
+
   test("serves /api/doc with auth and security headers", async () => {
     const dir = makeTempDir("rxm-srv-");
     const file = path.join(dir, "README.md");
