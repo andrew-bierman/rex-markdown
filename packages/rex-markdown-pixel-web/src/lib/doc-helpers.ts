@@ -32,6 +32,14 @@ export function resolveLocalAssetUrl(
   return `/api/local-asset?${params.toString()}`;
 }
 
+/** Applies resolveLocalAssetUrl to every URL in a srcset, whose URLs may themselves contain commas. */
+export function resolveLocalSrcSet(srcSet: string | undefined, token: string): string | undefined {
+  return srcSet?.replace(
+    /([^\s,]\S*[^\s,]|[^\s,])(\s[^,]*)?(?=,|$)/g,
+    (_match, url: string, descriptor = "") => `${resolveLocalAssetUrl(url, token)}${descriptor}`,
+  );
+}
+
 export function extractAuthToken(search: string): string {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   return params.get("token") ?? "";

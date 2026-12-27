@@ -27,6 +27,7 @@ M.version = "0.0.0"
 -- Bun runs `preload` scripts from a bunfig.toml in its working directory and loads .env there, where a
 -- LESSOPEN would run a command through less. The pane starts in the document's directory, so without
 -- these flags opening a README could run code that sits beside it. The probe needs them too.
+-- For the same reason `less` is looked up only in the absolute PATH entries.
 local BUN_ISOLATED = { "--config=/dev/null", "--env-file=/dev/null" }
 local BUN_RENDER = "const args = process.argv.slice(1); const file = args.pop(); "
   .. "const columns = Number(args[0]) || process.stdout.columns || 80; "
@@ -63,7 +64,7 @@ M.adapters = {
     watch_flags = { "-e", BUN_RENDER .. "process.stdout.write(out);" },
     idle_flags = {
       "-e",
-      BUN_RENDER .. 'const less = Bun.which("less"); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
+      BUN_RENDER .. 'const less = Bun.which("less", { PATH: (process.env.PATH ?? "").split(":").filter((dir) => dir.startsWith("/")).join(":") }); if (!less) { process.stdout.write(out); } else { const p = Bun.spawn([less, "-R"], { stdin: new Response(out), stdout: "inherit", stderr: "inherit", env: { ...process.env, LESSCHARSET: "utf-8" } }); process.exit(await p.exited); }',
     },
   },
   mdfried = {
@@ -100,6 +101,8 @@ M.clipboard_tools = {
 }
 
 M.PASTE_MAX_FILES = 20
+
+local REASON_BYTES = 90 -- how much of a failing program's message a skip reason quotes
 
 -- Every mode and adapter name, for validation and error messages.
 M.all_renderers = { "rdxt", "mddog", "bun", "mdfried", "glow", "mdcat", "bat", "cat" }
@@ -199,6 +202,7 @@ function M.configure(user)
   end
   if user.theme ~= nil then
     require_type("theme", user.theme, "string")
+    if user.theme == "" then error("rex-markdown: setting `theme` must not be empty", 0) end
     cfg.theme = user.theme
   end
   if user.auto_reload ~= nil then
@@ -207,6 +211,7 @@ function M.configure(user)
   end
   if user.glob ~= nil then
     require_type("glob", user.glob, "string")
+    if user.glob == "" then error("rex-markdown: setting `glob` must not be empty", 0) end
     cfg.glob = user.glob
   end
   if user.root ~= nil then
@@ -231,6 +236,7 @@ function M.configure(user)
   end
   if user.bin ~= nil then
     require_type("bin", user.bin, "string")
+    if user.bin == "" then error("rex-markdown: setting `bin` must not be empty", 0) end
     local home = os.getenv("HOME") or ""
     cfg.bin = M.expand_home(user.bin, home)
   end
@@ -376,11 +382,13 @@ local function build(name, adapter, path, cfg, probe, opts, auto_reload)
     end
   end
 
+  -- tostring turns 1e15 into "1e+15", which no renderer parses as a column count.
+  local columns = cfg.width ~= nil and string.format("%.0f", cfg.width) or nil
   if cfg.width ~= nil and adapter.width_flag and (cfg.width > 0 or adapter.width_zero) then
-    append(flags, { adapter.width_flag, tostring(cfg.width) })
+    append(flags, { adapter.width_flag, columns })
   end
   if cfg.width ~= nil and cfg.width > 0 and adapter.width_arg then
-    append(flags, { tostring(cfg.width) })
+    append(flags, { columns })
   end
   if cfg.theme ~= nil and adapter.theme_flag then
     append(flags, { adapter.theme_flag, cfg.theme })
@@ -466,9 +474,12 @@ function M.list_args(glob)
   local _, opening = name:gsub("{", "")
   local _, closing = name:gsub("}", "")
   if opening ~= closing then name = "*" end -- the last slash was inside a {a/b,c} group
+  local drop_hidden = name:sub(1, 1) ~= "."
+  local colon = name:find(":", 1, true) ~= nil
+  if colon then name = "*" end -- ripgrep splits a type definition at every colon and has no escape
   local lists = { { "--type-add", "rxm:" .. name, "-t", "rxm" } }
-  if glob:find("/", 1, true) then lists[2] = { "-g", glob } end
-  return lists, name:sub(1, 1) ~= "."
+  if colon or glob:find("/", 1, true) then lists[2] = { "-g", glob } end
+  return lists, drop_hidden
 end
 
 -- Build picker items for `files` under `dir`, stopping before either of Rex's limits on a prompt.
@@ -598,6 +609,20 @@ function M.is_utf8(text)
   return true
 end
 
+-- The first non-empty line of a program's output, for use in a message: no terminal escapes or control
+-- characters, and at most `limit` bytes, cut between UTF-8 characters. nil when there is none.
+function M.first_line(text, limit)
+  local plain = (text or ""):gsub("\27%[[0-?]*[ -/]*[@-~]", "")
+    :gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", "")
+  local line = plain:match("[^\r\n]+")
+  if line == nil then return nil end
+  line = line:gsub("%c", " ")
+  if #line <= limit then return line end
+  local cut = limit
+  while cut > 0 and (line:byte(cut + 1) or 0) >= 128 and line:byte(cut + 1) < 192 do cut = cut - 1 end
+  return line:sub(1, cut) .. "..."
+end
+
 -- Rex Lua reference, rex.action: `ctx.server` is set when the action runs against another server.
 function M.is_remote(ctx)
   return type(ctx) == "table" and ctx.server ~= nil
@@ -692,7 +717,7 @@ function M.read_clipboard(find_bin, exec_fn)
       end
       local detail = err
       if r ~= nil then
-        detail = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or ("exit " .. tostring(r.code))
+        detail = M.first_line((r.stderr ~= "" and r.stderr) or r.stdout, REASON_BYTES) or ("exit " .. tostring(r.code))
       end
       reasons[#reasons + 1] = tool.binary .. " (" .. tostring(detail or "failed") .. ")"
     end
@@ -781,10 +806,13 @@ function M.search_dirs(cfg, env_path, home_dir, env_opts)
   if h ~= "" then add(h .. "/.local/share/rex/plugins/.amber/bin") end
   if prefix and prefix ~= "" then add(prefix .. "/bin") end
   -- mise, Homebrew (Apple Silicon) and user-local installs are not on a launchd server's minimal PATH.
-  add(h .. "/.local/share/mise/shims")
-  add(h .. "/.local/bin")
-  add(h .. "/.cargo/bin")
-  add(h .. "/.bun/bin")
+  -- Without HOME these would name directories at the filesystem root.
+  if h ~= "" then
+    add(h .. "/.local/share/mise/shims")
+    add(h .. "/.local/bin")
+    add(h .. "/.cargo/bin")
+    add(h .. "/.bun/bin")
+  end
   for d in (env_path ~= nil and env_path or (os.getenv("PATH") or "")):gmatch("[^:]+") do add(d) end
   add("/opt/homebrew/bin")
   add("/usr/local/bin")
@@ -824,8 +852,8 @@ local function make_probe(cfg, cwd)
           if r == nil then
             reason = "`" .. candidate .. "` did not start: " .. tostring(err)
           elseif not r.ok then
-            local first = ((r.stderr ~= "" and r.stderr) or r.stdout or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
-            if #first > 90 then first = first:sub(1, 90) .. "..." end
+            local first = M.first_line((r.stderr ~= "" and r.stderr) or r.stdout, REASON_BYTES)
+              or "exit " .. tostring(r.code)
             reason = "`" .. candidate .. "` is present but does not run (" .. first .. ")"
           else
             hit.path, hit.reason = candidate, nil
@@ -844,10 +872,12 @@ local function make_probe(cfg, cwd)
 end
 
 local function mdfried_has_font_family()
-  local base = os.getenv("XDG_CONFIG_HOME") or (home() .. "/.config")
+  local base = os.getenv("XDG_CONFIG_HOME") or ""
+  -- As mdfried does: an empty or relative value counts as unset.
+  if base:sub(1, 1) ~= "/" then base = home() .. "/.config" end
   local f = io.open(base .. "/mdfried/config.toml", "r")
   if not f then return false end
-  local text = f:read("*a")
+  local text = f:read("*a") or "" -- nil when it is a directory
   f:close()
   for line in text:gmatch("[^\r\n]+") do
     if line:match("^%s*font_family%s*=") then return true end
@@ -956,7 +986,7 @@ local function list_markdown(ctx)
     -- rg exits 1 when nothing matched and 2 on errors. One dangling symlink or unreadable directory is
     -- an error too, and the rest of the list is still good.
     if r.code ~= 0 and r.code ~= 1 then
-      local first = (r.stderr or ""):match("[^\r\n]+") or "exit " .. tostring(r.code)
+      local first = M.first_line(r.stderr, 300) or "exit " .. tostring(r.code)
       if (r.stdout or "") == "" then error("rex-markdown: rg failed under " .. dir .. ": " .. first, 0) end
       rex.log("warn", "rex-markdown: some files under " .. dir .. " could not be listed: " .. first)
     end

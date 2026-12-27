@@ -545,7 +545,7 @@ test("bun without reload or watchexec runs via less -R pager when present and st
   eq(r.reload, false)
   eq(r.argv[1], "/bin/bun")
   eq({ r.argv[2], r.argv[3], r.argv[4] }, { "--config=/dev/null", "--env-file=/dev/null", "-e" })
-  assert(r.argv[5]:find('Bun.which("less")', 1, true) and r.argv[5]:find("-R", 1, true) and r.argv[5]:find("process.stdout.write(out)", 1, true), r.argv[5])
+  assert(r.argv[5]:find('Bun.which("less", { PATH:', 1, true) and r.argv[5]:find("-R", 1, true) and r.argv[5]:find("process.stdout.write(out)", 1, true), r.argv[5])
   eq(r.argv[6], FILE)
   local wide = M.resolve(M.configure({ renderers = { "bun" }, auto_reload = false, width = 100 }), probe_from(ALL), { file = FILE })
   eq({ wide.argv[6], wide.argv[7] }, { "100", FILE })
@@ -800,6 +800,16 @@ test("is_utf8 accepts real names and rejects stray, overlong, surrogate and trun
   end
 end)
 
+test("first_line drops terminal escapes and never cuts a character in half", function()
+  eq(M.first_line("\27[1;31mError:\27[0m no\r\nmore", 90), "Error: no")
+  eq(M.first_line("\27]8;;https://x\27\\link\27]8;;\27\\ \27]0;title\7end", 90), "link end")
+  eq(M.first_line("\27[0m\n\nsecond", 90), "second")
+  eq(M.first_line("x" .. ("é"):rep(50), 90), "x" .. ("é"):rep(44) .. "...")
+  eq(M.first_line(("é"):rep(45), 90), ("é"):rep(45))
+  eq(M.first_line("\27[0m\n", 90), nil)
+  eq(M.first_line(nil, 90), nil)
+end)
+
 test("launch_argv wraps non-sh commands so mise shims never receive a leading - in argv[0]", function()
   local bun_cmd = { "/home/user/.local/share/mise/shims/bun", "--config=/dev/null", "-e", "script", "/tmp/a.md" }
   eq(M.launch_argv(bun_cmd), {
@@ -828,6 +838,18 @@ test("pixel is probed for its GUI runtime, not only its binary", function()
   eq(seen, { "--version", "--require-runtime" })
 end)
 
+test("list_args keeps a colon out of the ripgrep type, which rejects it, and filters by glob instead", function()
+  local lists, drop_hidden = M.list_args("note:*.md")
+  eq(#lists, 2)
+  eq(lists[1], { "--type-add", "rxm:*", "-t", "rxm" })
+  eq(lists[2], { "-g", "note:*.md" })
+  eq(drop_hidden, true)
+  lists, drop_hidden = M.list_args(".note:*.md")
+  eq(lists[2], { "-g", ".note:*.md" })
+  eq(drop_hidden, false)
+  eq(#M.list_args("*.md"), 1)
+end)
+
 test("parse_last trusts only an absolute path and keeps newlines inside a name", function()
   eq(M.parse_last("/work/a.md\n"), "/work/a.md")
   eq(M.parse_last("/work/a\nb.md\n"), "/work/a\nb.md")
@@ -843,6 +865,23 @@ test("panel_bounds rejects NaN, which fails every range comparison", function()
   raises(function() M.configure({ panel_bounds = { 0.1, 0.1, 0.5, 0 / 0 } }) end, "panel_bounds")
 end)
 
+
+test("a very wide width is passed as plain digits, not as 1e+15, which glow rejects", function()
+  local cfg = M.configure({ renderers = { "glow" }, width = 1e15, auto_reload = false })
+  local r = M.resolve(cfg, probe_from(ALL), { file = FILE })
+  eq(r.argv, { "/bin/glow", "-p", "-w", "1000000000000000", FILE })
+end)
+
+test("search_dirs adds no home-relative directories when HOME is empty", function()
+  local dirs = M.search_dirs(M.configure(), "/usr/bin", "", { amber_prefix = "", xdg_data_home = "", prefix = "" })
+  eq(dirs, { "/usr/bin", "/opt/homebrew/bin", "/usr/local/bin", "/bin" })
+end)
+
+test("empty bin, theme and glob are rejected instead of becoming a binary named '', a blank flag, or match-all", function()
+  raises(function() M.configure({ bin = "" }) end, "bin")
+  raises(function() M.configure({ theme = "" }) end, "theme")
+  raises(function() M.configure({ glob = "" }) end, "glob")
+end)
 
 print(string.format("\n%d tests, %d failed", total, failures))
 os.exit(failures == 0 and 0 or 1)

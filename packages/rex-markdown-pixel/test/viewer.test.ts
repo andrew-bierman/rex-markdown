@@ -13,7 +13,7 @@ if (!HAS_BROWSER) console.warn("SKIP viewer browser tests: set BUN_CHROME_PATH t
 
 const DOC = (version: number) => `# Title ${version}
 
-[jump](#target-section) and a note[^1].
+[jump](#target-section) and a note[^1]. [named](#old-anchor)
 
 - item ${version}
 
@@ -30,6 +30,8 @@ const second = 2;
 
 ${"filler\n\n".repeat(80)}
 ## Target Section
+
+<a name="old-anchor"></a>named target
 
 value is ${version}
 
@@ -96,6 +98,7 @@ describe.skipIf(!HAS_BROWSER)("viewer in a real browser", () => {
     for (const [link, target] of [
       [`a[href="#target-section"]`, `#target-section`],
       [`a[data-footnote-ref]`, `[id$="fn-1"]`],
+      [`a[href="#old-anchor"]`, `a[name$="old-anchor"]`],
     ]) {
       await view.evaluate(`window.scrollTo(0, 0)`);
       await view.click(link);

@@ -133,6 +133,20 @@ describe("rex-markdown-pixel CLI", () => {
     }
   });
 
+  test("a relative XDG_DATA_HOME is ignored, not searched beside the document", () => {
+    const previous = process.env.XDG_DATA_HOME;
+    try {
+      for (const value of ["data", "./data", ""]) {
+        process.env.XDG_DATA_HOME = value;
+        expect(getPixelBootstrapDir()).toBe(path.join(os.homedir(), ".local", "share", "rex-pixel"));
+        expect(getRatChatPixelDir()).toBe(path.join(os.homedir(), ".local", "share", "rat-chat", "pixel"));
+      }
+    } finally {
+      if (previous !== undefined) process.env.XDG_DATA_HOME = previous;
+      else delete process.env.XDG_DATA_HOME;
+    }
+  });
+
   test("resolvePixelBinPath returns dist/bin.js when present and null otherwise", () => {
     fs.mkdirSync(CACHE_TMP, { recursive: true });
     const tmpPkg = fs.mkdtempSync(path.join(CACHE_TMP, "rxm-pixel-bin-"));
@@ -406,10 +420,12 @@ setInterval(() => {}, 1000);
     // A stand-in bun that "installs" the package with a postinstall script but no Electron marker.
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
+    const mkdirBin = Bun.which("mkdir");
+    if (!mkdirBin) throw new Error("mkdir not found in PATH");
     const fakeBun = path.join(bin, "bun");
     fs.writeFileSync(
       fakeBun,
-      "#!/bin/sh\n/usr/bin/mkdir -p node_modules/@zenbu-labs/pixel/scripts\n" +
+      `#!/bin/sh\n${JSON.stringify(mkdirBin)} -p node_modules/@zenbu-labs/pixel/scripts\n` +
         ": > node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs\n",
     );
     fs.chmodSync(fakeBun, 0o755);
