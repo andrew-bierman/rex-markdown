@@ -18,8 +18,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's older run. Every other run gets a group of
+# its own: on main a run waits up to 20 minutes for macOS, and in a shared group the next merge would
+# cancel a run still waiting behind it. version.yml fails on a cancelled run and tags nothing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
