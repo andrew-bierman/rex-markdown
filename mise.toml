@@ -22,3 +22,32 @@ run = "bash tests/rex/smoke.sh"
 [tasks.test-install]
 description = "install.sh into a throwaway config dir under ~/.cache (needs only git)"
 run = "bash tests/install.sh"
+
+# The Pixel viewer (packages/). These need bun on PATH. The web UI is embedded in the binary, so it is
+# always built first.
+[tasks.pixel-build]
+description = "Build the Pixel viewer: web UI first, then the binary that embeds it (needs bun)"
+run = [
+  "cd packages/rex-markdown-pixel-web && bun install --frozen-lockfile && bun run build",
+  "cd packages/rex-markdown-pixel && bun install --frozen-lockfile --ignore-scripts && bun run build",
+]
+
+[tasks.pixel-test]
+description = "bun test in both Pixel packages (run pixel-build first: the tests start the compiled binary)"
+run = [
+  "cd packages/rex-markdown-pixel-web && bun test",
+  "cd packages/rex-markdown-pixel && bun test",
+]
+
+[tasks.pixel-install]
+description = "Build the Pixel viewer and install it into ~/.local/bin, or $REX_MARKDOWN_BIN_DIR"
+depends = ["pixel-build"]
+# The binary looks for pixel-app.js in its own directory, so the two files stay together.
+run = '''
+set -e
+dest="${REX_MARKDOWN_BIN_DIR:-$HOME/.local/bin}"
+mkdir -p "$dest"
+install -m 0755 packages/rex-markdown-pixel/dist/rex-markdown-pixel "$dest/rex-markdown-pixel"
+install -m 0644 packages/rex-markdown-pixel/dist/pixel-app.js "$dest/pixel-app.js"
+echo "Installed rex-markdown-pixel and pixel-app.js into $dest"
+'''
