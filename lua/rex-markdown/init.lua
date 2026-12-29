@@ -116,10 +116,19 @@ local function valid_names()
   return table.concat(M.all_renderers, ", ") .. ", tui, pixel, auto"
 end
 
--- Expand `~` and `~/...` using HOME. `~user` is not supported and is returned unchanged.
-function M.expand_home(path, home)
-  if path == "~" then return home end
-  if path:sub(1, 2) == "~/" then return home .. path:sub(2) end
+-- HOME is usable only when absolute. Empty or relative values (for example HOME=".") would turn `~`
+-- into a path at the filesystem root or one resolved against whatever directory the program runs in.
+local function home()
+  local h = os.getenv("HOME") or ""
+  if h:sub(1, 1) ~= "/" then return "" end
+  return h
+end
+
+-- Expand `~` and `~/...` using an absolute HOME. `~user` and an unusable HOME are returned unchanged.
+function M.expand_home(path, home_dir)
+  if type(home_dir) ~= "string" or home_dir:sub(1, 1) ~= "/" then return path end
+  if path == "~" then return home_dir end
+  if path:sub(1, 2) == "~/" then return home_dir .. path:sub(2) end
   return path
 end
 
@@ -216,8 +225,7 @@ function M.configure(user)
   end
   if user.root ~= nil then
     require_type("root", user.root, "string")
-    local home = os.getenv("HOME") or ""
-    local root = M.expand_home(user.root, home)
+    local root = M.expand_home(user.root, home())
     if root:sub(1, 1) ~= "/" then
       error("rex-markdown: setting `root` must be an absolute path or start with `~`, got `" .. user.root .. "`", 0)
     end
@@ -237,8 +245,7 @@ function M.configure(user)
   if user.bin ~= nil then
     require_type("bin", user.bin, "string")
     if user.bin == "" then error("rex-markdown: setting `bin` must not be empty", 0) end
-    local home = os.getenv("HOME") or ""
-    cfg.bin = M.expand_home(user.bin, home)
+    cfg.bin = M.expand_home(user.bin, home())
   end
   if user.placement ~= nil then
     require_type("placement", user.placement, "string")
@@ -269,9 +276,8 @@ function M.configure(user)
     for _, dir in ipairs(user.path_search) do
       if type(dir) ~= "string" then error("rex-markdown: setting `path_search` must be a list of strings", 0) end
     end
-    local home = os.getenv("HOME") or ""
     cfg.path_search = {}
-    for i, dir in ipairs(user.path_search) do cfg.path_search[i] = M.expand_home(dir, home) end
+    for i, dir in ipairs(user.path_search) do cfg.path_search[i] = M.expand_home(dir, home()) end
   end
   return cfg
 end
@@ -642,8 +648,10 @@ function M.is_blank(text)
   return type(text) ~= "string" or text:match("^%s*$") ~= nil
 end
 
+-- nil when HOME is missing or relative: joining it would name a directory at / or beside the program.
 function M.paste_dir(home_dir)
-  local h = home_dir ~= nil and home_dir or (os.getenv("HOME") or "")
+  local h = home_dir ~= nil and home_dir or home()
+  if type(h) ~= "string" or h:sub(1, 1) ~= "/" then return nil end
   return h .. "/.cache/rex-markdown/pastes"
 end
 
@@ -741,12 +749,10 @@ local last_file = nil
 local last_unsaved = false -- the state file could not be written, so it names an older file
 local setup_prefix = nil
 
-local function home()
-  return os.getenv("HOME") or ""
-end
-
 local function state_dir()
-  return home() .. "/.cache/rex-markdown"
+  local h = home()
+  if h == "" then return nil end
+  return h .. "/.cache/rex-markdown"
 end
 
 local MAX_FILE_KB = 5120 -- warn above 5 MB; glow and the watcher re-render the whole file
@@ -874,7 +880,11 @@ end
 local function mdfried_has_font_family()
   local base = os.getenv("XDG_CONFIG_HOME") or ""
   -- As mdfried does: an empty or relative value counts as unset.
-  if base:sub(1, 1) ~= "/" then base = home() .. "/.config" end
+  if base:sub(1, 1) ~= "/" then
+    local h = home()
+    if h == "" then return false end
+    base = h .. "/.config"
+  end
   local f = io.open(base .. "/mdfried/config.toml", "r")
   if not f then return false end
   local text = f:read("*a") or "" -- nil when it is a directory
@@ -888,7 +898,9 @@ end
 local function read_last()
   -- The state file wins over memory: `rex do init.lua --action` runs in another Lua state.
   if last_unsaved then return last_file end
-  local f = io.open(state_dir() .. "/last", "r")
+  local dir = state_dir()
+  if not dir then return last_file end
+  local f = io.open(dir .. "/last", "r")
   if not f then return last_file end
   local path = M.parse_last(f:read("*a"))
   f:close()
@@ -898,11 +910,17 @@ end
 
 local function remember(file)
   last_file, last_unsaved = file, true
+  local dir = state_dir()
+  if not dir then
+    -- Lua reference, rex.log
+    rex.log("warn", "rex-markdown: could not record the last file: HOME is not set to an absolute path")
+    return
+  end
   -- Lua reference, rex.exec: used to create the cache directory, since io.open cannot.
-  local r = rex.exec({ "mkdir", "-p", state_dir() }, { timeout = 5 })
+  local r = rex.exec({ "mkdir", "-p", dir }, { timeout = 5 })
   -- Write a sibling and rename it over the state file: a reader in another Lua state (`rex do`) never
   -- sees a truncated file, and two writers never interleave.
-  local final = state_dir() .. "/last"
+  local final = dir .. "/last"
   local tmp = string.format("%s.%d.%s", final, os.time(), tostring({}):match("0x(%x+)") or "x")
   local f = r and r.ok and io.open(tmp, "w")
   local saved = false
@@ -914,7 +932,7 @@ local function remember(file)
   end
   if not saved then
     -- Lua reference, rex.log
-    rex.log("warn", "rex-markdown: could not record the last file under " .. state_dir())
+    rex.log("warn", "rex-markdown: could not record the last file under " .. dir)
     return
   end
   last_unsaved = false
@@ -1068,6 +1086,9 @@ local claimed_pastes = {}
 
 local function write_paste(text)
   local dir = M.paste_dir(home())
+  if not dir then
+    error("rex-markdown: cannot store a paste without HOME set to an absolute path", 0)
+  end
   local r = rex.exec({ "mkdir", "-p", dir }, { timeout = 5 })
   if r == nil or not r.ok then
     error("rex-markdown: could not create paste directory " .. dir, 0)

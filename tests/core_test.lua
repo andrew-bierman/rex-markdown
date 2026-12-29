@@ -59,6 +59,19 @@ end
 
 local FILE = "/work/docs/PLAN.md"
 
+-- Run fn with HOME replaced, restoring os.getenv even when fn raises.
+local function with_home(value, fn)
+  local previous = os.getenv
+  rawset(os, "getenv", function(name)
+    if name == "HOME" then return value end
+    return previous(name)
+  end)
+  local ok, result = pcall(fn)
+  rawset(os, "getenv", previous)
+  if not ok then error(result, 0) end
+  return result
+end
+
 -- Config -------------------------------------------------------------------
 
 test("configure{} yields documented defaults and the default chain order", function()
@@ -374,13 +387,29 @@ test("expand_home handles ~, ~/x and leaves other paths alone", function()
   eq(M.expand_home("~/x", "/h"), "/h/x")
   eq(M.expand_home("/a/~", "/h"), "/a/~")
   eq(M.expand_home("~bob/x", "/h"), "~bob/x")
+  eq(M.expand_home("~", ""), "~")
+  eq(M.expand_home("~/x", ""), "~/x")
+  eq(M.expand_home("~/x", "."), "~/x")
+  eq(M.expand_home("~/x", "relative/home"), "~/x")
+end)
+
+test("empty or relative HOME never expands ~ to / or beside the program", function()
+  for _, fake in ipairs({ "", ".", "relative/home" }) do
+    with_home(fake, function()
+      raises(function() M.configure({ root = "~/docs" }) end, "root")
+      local cfg = M.configure({ bin = "~/bin/rxm", path_search = { "~/tools" } })
+      eq(cfg.bin, "~/bin/rxm")
+      eq(cfg.path_search, { "~/tools" })
+    end)
+  end
 end)
 
 test("root and path_search expand ~, and a relative root is rejected", function()
-  local home = os.getenv("HOME") or ""
-  eq(M.configure({ root = "~/x" }).root, home .. "/x")
-  eq(M.configure({ path_search = { "~/bin" } }).path_search, { home .. "/bin" })
-  raises(function() M.configure({ root = "docs" }) end, "root")
+  with_home("/home/test", function()
+    eq(M.configure({ root = "~/x" }).root, "/home/test/x")
+    eq(M.configure({ path_search = { "~/bin" } }).path_search, { "/home/test/bin" })
+    raises(function() M.configure({ root = "docs" }) end, "root")
+  end)
 end)
 
 -- File ordering ---------------------------------------------------------------
@@ -437,6 +466,9 @@ end)
 
 test("paste_dir lives under ~/.cache/rex-markdown/pastes and paste_filename formats timestamps", function()
   eq(M.paste_dir("/Users/test"), "/Users/test/.cache/rex-markdown/pastes")
+  eq(M.paste_dir(""), nil)
+  eq(M.paste_dir("."), nil)
+  eq(M.paste_dir("relative/home"), nil)
   local name = M.paste_filename(0)
   eq(name, "paste-19700101-000000.md")
   eq(M.paste_filename(0, 2), "paste-19700101-000000-02.md")

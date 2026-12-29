@@ -301,6 +301,23 @@ setInterval(() => {}, 1000);
     };
   }
 
+  test("findJsRuntime ignores a relative HOME and never searches beside the document", withScratch(async (root) => {
+    const docs = path.join(root, "docs");
+    fs.mkdirSync(path.join(docs, ".bun", "bin"), { recursive: true });
+    const planted = path.join(docs, ".bun", "bin", "bun");
+    fs.writeFileSync(planted, "#!/bin/sh\n");
+    fs.chmodSync(planted, 0o755);
+    const source = path.resolve(import.meta.dir, "../src/cli.ts");
+    const proc = Bun.spawn(
+      [process.execPath, "-e", `const { findJsRuntime } = await import(${JSON.stringify(source)}); console.log(findJsRuntime() ?? "none");`],
+      { cwd: docs, env: { PATH: "", HOME: ".", XDG_DATA_HOME: "" }, stdout: "pipe", stderr: "pipe" },
+    );
+    const out = (await new Response(proc.stdout).text()).trim();
+    const stderr = await new Response(proc.stderr).text();
+    expect(await proc.exited, stderr).toBe(0);
+    expect(out === "none" || path.isAbsolute(out), out).toBe(true);
+  }), 15_000);
+
   test("compiled open and --version never run code beside the document", withScratch(async (root) => {
     const { env, record, binary } = makeFakeRuntime(root);
     const docs = path.join(root, "docs");
@@ -414,6 +431,24 @@ setInterval(() => {}, 1000);
     const noBun = await run("setup");
     expect(noBun.code).toBe(1);
     expect(noBun.stderr).toContain("could not run bun");
+  }), 15_000);
+
+  test("compiled setup refuses a relative HOME instead of writing beside the document", withScratch(async (root) => {
+    const docs = path.join(root, "docs");
+    fs.mkdirSync(docs, { recursive: true });
+    for (const home of [".", "relative-home"]) {
+      const proc = Bun.spawn([BINARY_PATH, "setup"], {
+        cwd: docs,
+        env: { PATH: path.join(root, "bin"), HOME: home, XDG_DATA_HOME: "" },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const stderr = await new Response(proc.stderr).text();
+      expect(await proc.exited).toBe(1);
+      expect(stderr).toContain("HOME is not set to an absolute path");
+      expect(fs.existsSync(path.join(docs, ".local"))).toBe(false);
+      expect(fs.existsSync(path.join(docs, "xdg"))).toBe(false);
+    }
   }), 15_000);
 
   test("compiled setup explains a missing node after bun succeeds", withScratch(async (root) => {

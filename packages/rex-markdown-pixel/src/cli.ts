@@ -142,11 +142,22 @@ function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): 
   }
 }
 
+// A relative or empty HOME (for example HOME=".") would name directories beside the document.
+function homeDir(): string {
+  const home = os.homedir();
+  return path.isAbsolute(home) ? home : "";
+}
+
 // The XDG spec says to ignore a relative value. Here it would also name a directory beside the document,
 // whose node_modules would then run as the viewer.
 function xdgDir(variable: string, ...fallback: string[]): string {
   const value = process.env[variable];
-  return value && path.isAbsolute(value) ? value : path.join(os.homedir(), ...fallback);
+  if (value && path.isAbsolute(value)) return value;
+  const home = homeDir();
+  if (!home) {
+    throw new Error(`${variable} is not set to an absolute path and HOME is not set to an absolute path.`);
+  }
+  return path.join(home, ...fallback);
 }
 
 export function getPixelBootstrapDir(): string {
@@ -180,10 +191,11 @@ export function findPixelPackageDir(
     }
   }
 
+  const home = homeDir();
   const extraCandidates = [
     path.join(getPixelBootstrapDir(), "node_modules", "@zenbu-labs", "pixel"),
     path.join(getRatChatPixelDir(), "node_modules", "@zenbu-labs", "pixel"),
-    path.join(os.homedir(), ".bun", "install", "global", "node_modules", "@zenbu-labs", "pixel"),
+    ...(home ? [path.join(home, ".bun", "install", "global", "node_modules", "@zenbu-labs", "pixel")] : []),
     "/opt/homebrew/lib/node_modules/@zenbu-labs/pixel",
     "/usr/local/lib/node_modules/@zenbu-labs/pixel",
   ];
@@ -310,14 +322,18 @@ export function findJsRuntime(): string | null {
   for (const dir of pathDirs) {
     candidates.push(path.join(dir, "bun"), path.join(dir, "node"));
   }
-  const home = os.homedir();
+  const home = homeDir();
   candidates.push(
-    path.join(home, ".bun", "bin", "bun"),
+    ...(home ? [path.join(home, ".bun", "bin", "bun")] : []),
     "/opt/homebrew/bin/bun",
     "/opt/homebrew/bin/node",
     "/usr/local/bin/node",
-    path.join(home, ".local", "share", "mise", "shims", "bun"),
-    path.join(home, ".local", "share", "mise", "shims", "node"),
+    ...(home
+      ? [
+          path.join(home, ".local", "share", "mise", "shims", "bun"),
+          path.join(home, ".local", "share", "mise", "shims", "node"),
+        ]
+      : []),
   );
   for (const candidate of candidates) {
     try {
