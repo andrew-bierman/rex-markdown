@@ -80,6 +80,36 @@ $ echo '- appended while open' >> notes.md     # a few seconds later, same pane:
   • appended while open
 ```
 
+## Pixel viewer (optional GUI)
+
+`rex-markdown-pixel` renders the file as a web page inside Rex instead of as terminal text. It is a separate program that you build from a clone of this repo with [mise](https://mise.jdx.dev) and [Bun](https://bun.sh):
+
+```sh
+mise run pixel-install       # build, then install into ~/.local/bin
+rex-markdown-pixel setup     # once: install the GUI runtime (needs bun and node)
+```
+
+If your shell cannot find `rex-markdown-pixel`, run it as `~/.local/bin/rex-markdown-pixel`. Rex looks there either way.
+
+`pixel-install` copies two files, `rex-markdown-pixel` and `pixel-app.js`. Keep them in the same directory. To install somewhere else, set `REX_MARKDOWN_BIN_DIR` and point the `bin` setting at the binary there. `setup` installs `@zenbu-labs/pixel` under `~/.local/share/rex-pixel`.
+
+Turn it on for every file in `init.lua`, or for one call:
+
+```lua
+require("rex-markdown").setup{ renderer = "auto" }
+```
+
+```sh
+rex do md_open path=README.md renderer=pixel
+```
+
+`auto` falls back to the terminal renderers when the viewer or its runtime is missing; `pixel` fails and says why.
+
+- **Window:** it opens in a focused floating panel. `placement=split` opens a split instead, and the `panel_bounds` setting moves or resizes the panel. Ctrl+Q quits the viewer.
+- **Themes:** `auto` (follows the terminal's colors), `dark`, `light`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, `nord`, `rose-pine`, `solarized-dark`, `github-light`. Use the `theme` setting or `--theme NAME`; any other name acts as `auto`. The `theme` setting also reaches `glow` and `bat`, which have their own names.
+- **Images:** image files load only from the document's directory or below it. Remote images are blocked.
+- **Any browser:** `rex-markdown-pixel serve README.md` prints JSON with a `127.0.0.1` URL to open. The URL contains the access token for that server.
+
 ## Docs
 
 - Actions, renderer order, configuration, and reload: [docs/REFERENCE.md](docs/REFERENCE.md)
