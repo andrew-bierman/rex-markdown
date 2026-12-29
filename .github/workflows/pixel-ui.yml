@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # What `latest` resolved to on the last green run before the pin (v0.4.7, 2026-12-29).
+  # A new Bun release must not be able to break the tag gate. ci.yml and release-checks.yml pin their own.
+  BUN_VERSION: 1.5.0
+
 jobs:
   pixel-ui:
     runs-on: macos-15
@@ -25,7 +30,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install LuaJIT for Lua core tests
         run: brew install luajit
