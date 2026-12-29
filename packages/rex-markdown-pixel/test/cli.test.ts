@@ -3,8 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  collectDoctorReport,
   findJsRuntime,
   findPixelPackageDir,
+  formatDoctorReport,
   getPixelBootstrapDir,
   getRatChatPixelDir,
   parseCliArgs,
@@ -474,8 +476,62 @@ setInterval(() => {}, 1000);
 
   test("parseCliArgs accepts only decimal ports", () => {
     expect(parseCliArgs(["serve", "a.md", "--port", "8080"]).port).toBe(8080);
+    expect(parseCliArgs(["serve", "a.md", "--port=8080"]).port).toBe(8080);
     for (const port of ["", " ", "0x1F90", "1e4", "-1", "65536"]) {
       expect(() => parseCliArgs(["serve", "a.md", "--port", port])).toThrow("Invalid port");
+      expect(() => parseCliArgs(["serve", "a.md", `--port=${port}`])).toThrow("Invalid port");
     }
   });
+
+  test("parseCliArgs supports -- end-of-options, --flag=value, and doctor", () => {
+    const dashFile = parseCliArgs(["open", "--", "-notes.md"]);
+    expect(dashFile.command).toBe("open");
+    expect(dashFile.isStdin).toBe(false);
+    expect(dashFile.fileArg).toBe(path.resolve("-notes.md"));
+
+    const helpNamedFile = parseCliArgs(["open", "--", "--help"]);
+    expect(helpNamedFile.command).toBe("open");
+    expect(helpNamedFile.fileArg).toBe(path.resolve("--help"));
+
+    const eqTheme = parseCliArgs(["open", "--theme=catppuccin-mocha", "README.md"]);
+    expect(eqTheme.theme).toBe("catppuccin-mocha");
+    expect(eqTheme.fileArg).toBe(path.resolve("README.md"));
+    expect(() => parseCliArgs(["open", "--theme=", "README.md"])).toThrow("--theme");
+
+    const doc = parseCliArgs(["doctor"]);
+    expect(doc.command).toBe("doctor");
+    expect(doc.json).toBe(false);
+
+    const docJson = parseCliArgs(["doctor", "--json"]);
+    expect(docJson.command).toBe("doctor");
+    expect(docJson.json).toBe(true);
+    expect(() => parseCliArgs(["doctor", "--bad"])).toThrow("Unexpected argument");
+
+    expect(parseCliArgs(["--require-runtime", "--version"])).toMatchObject({
+      command: "version",
+      requireRuntime: true,
+    });
+    expect(() => parseCliArgs(["--require-runtime"])).toThrow("--version");
+  });
+
+  test("collectDoctorReport and formatDoctorReport summarize runtime readiness", withScratch(async (root) => {
+    const prevPkgDir = process.env.PIXEL_PACKAGE_DIR;
+    const prevElectron = process.env.PIXEL_ELECTRON_APP;
+    const missingPkg = path.join(root, "absent-pixel");
+    try {
+      process.env.PIXEL_PACKAGE_DIR = missingPkg;
+      delete process.env.PIXEL_ELECTRON_APP;
+      const report = collectDoctorReport([]);
+      expect(report.ok).toBe(false);
+      expect(report.checks.some((c) => c.name === "electronBinary" && !c.ok)).toBe(true);
+      const formatted = formatDoctorReport(report);
+      expect(formatted).toContain("doctor: not ready");
+      expect(formatted).toContain("[FAIL] electronBinary");
+    } finally {
+      if (prevPkgDir !== undefined) process.env.PIXEL_PACKAGE_DIR = prevPkgDir;
+      else delete process.env.PIXEL_PACKAGE_DIR;
+      if (prevElectron !== undefined) process.env.PIXEL_ELECTRON_APP = prevElectron;
+      else delete process.env.PIXEL_ELECTRON_APP;
+    }
+  }));
 });
