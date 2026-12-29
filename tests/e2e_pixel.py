@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
-from e2e_rex import CAT, REPO, Session, configure, workdir  # noqa: E402
+from e2e_rex import CAT, REPO, Session, configure, eventually, rex, workdir  # noqa: E402
 
 NO_RUNTIME = "Could not locate @zenbu-labs/pixel runtime. Run `rex-markdown-pixel setup`"
 TESTS = []
@@ -27,9 +27,11 @@ def test(function):
 
 
 def stand_in(directory, runtime=True):
-    """Write a `rex-markdown-pixel` that answers the probe and otherwise prints its arguments.
+    """Write a `rex-markdown-pixel` that answers the probe and reports the arguments of an `open`.
 
     Without `runtime` it fails like the real one before `setup`: only when `--require-runtime` is passed.
+    Anything else exits 2, as an unknown command does in the real one, so a probe that lost `--version`
+    cannot pass for a working viewer.
     """
     missing = "" if runtime else f"echo 'rex-markdown-pixel: {NO_RUNTIME}' >&2; exit 1"
     binary = directory / "rex-markdown-pixel"
@@ -37,6 +39,7 @@ def stand_in(directory, runtime=True):
         "#!/bin/sh\n"
         f'case " $* " in *" --require-runtime "*) {missing or ":"} ;; esac\n'
         'if [ "$1" = --version ]; then echo "rex-markdown-pixel 0.0.0"; exit 0; fi\n'
+        'if [ "$1" != open ]; then echo "FAKE-PIXEL unexpected: $*" >&2; exit 2; fi\n'
         'echo "FAKE-PIXEL argc=$#"\n'
         "printf '<%s>\\n' \"$@\"\n"
     )
@@ -44,9 +47,19 @@ def stand_in(directory, runtime=True):
     return binary
 
 
-def started_with(*argv):
-    """What the stand-in prints for exactly `argv`: one argument a line, so a wrapped pane cannot blur them."""
-    return "\n".join([f"FAKE-PIXEL argc={len(argv)}", *(f"<{arg}>" for arg in argv)])
+def started_with(session, block, *argv):
+    """Wait until `block` shows the stand-in's report of exactly `argv`.
+
+    The count and the brackets keep the arguments apart, so both sides are compared without white space:
+    a path is wider than a split, and how `rex capture --unwrap` joins the wrapped rows is not relied on.
+    """
+    report = "".join([f"FAKE-PIXEL argc={len(argv)}", *(f"<{arg}>" for arg in argv)])
+    report = "".join(report.split())
+
+    def probe():
+        shown = rex("capture", "-s", session.id, "-b", block, "--unwrap", "--trim", check=False).stdout
+        return report in "".join(shown.split())
+    eventually(probe, f"{report!r} in {block}")
 
 
 def floating_blocks(session):
@@ -71,7 +84,7 @@ def pixel_opens_the_viewer_in_a_focused_panel():
         assert out["path"] == str(doc) and "skipped" not in out, out
         assert floating_blocks(session) == [out["block_id"]], session.windows()
         assert session.windows()[0]["focused_block_id"] == out["block_id"], session.windows()
-        session.shows(out["block_id"], started_with("open", doc, "--transparent"))
+        started_with(session, out["block_id"], "open", doc, "--transparent")
 
 
 @test
@@ -82,7 +95,7 @@ def settings_reach_the_viewers_command_line():
     with Session("pixel-settings", root) as session:
         out = session.do("md_open", "path=doc.md")
         assert out["renderer"] == "pixel" and out["reload"] is False, out
-        session.shows(out["block_id"], started_with("open", doc, "--no-watch", "--theme", "nord"))
+        started_with(session, out["block_id"], "open", doc, "--no-watch", "--theme", "nord")
 
 
 @test
@@ -94,7 +107,7 @@ def viewer_is_found_by_name_in_path_search():
     with Session("pixel-search", root) as session:
         out = session.do("md_open", "path=doc.md")
         assert out["renderer"] == "pixel", out
-        session.shows(out["block_id"], started_with("open", doc, "--transparent"))
+        started_with(session, out["block_id"], "open", doc, "--transparent")
 
 
 @test
@@ -113,7 +126,7 @@ def auto_uses_the_text_chain_until_the_runtime_is_installed():
         stand_in(tools)
         out = session.do("md_open", "path=doc.md", block=session.first)
         assert out["renderer"] == "pixel" and "skipped" not in out, out
-        session.shows(out["block_id"], started_with("open", doc, "--transparent", "--no-watch"))
+        started_with(session, out["block_id"], "open", doc, "--transparent", "--no-watch")
 
 
 @test
@@ -134,7 +147,7 @@ def split_placement_keeps_the_viewer_out_of_a_panel():
         assert out["renderer"] == "pixel", out
         assert floating_blocks(session) == [], session.windows()
         assert session.windows()[0]["focused_block_id"] == session.first, "the split took the focus"
-        session.shows(out["block_id"], started_with("open", doc, "--transparent"))
+        started_with(session, out["block_id"], "open", doc, "--transparent")
 
 
 @test
@@ -145,7 +158,7 @@ def pasted_text_is_opened_without_a_watcher():
         out = session.do("md_paste", "text=# pasted", "renderer=pixel")
         assert out["renderer"] == "pixel" and out["reload"] is False, out
         assert Path(out["path"]).read_text() == "# pasted\n", out
-        session.shows(out["block_id"], started_with("open", out["path"], "--transparent", "--no-watch"))
+        started_with(session, out["block_id"], "open", out["path"], "--transparent", "--no-watch")
 
 
 def main():
