@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # What `latest` resolved to on the last green run before the pin (v0.4.7, 2026-12-29).
   # A new Bun release must not be able to break the tag gate. ci.yml and release-checks.yml pin their own.
