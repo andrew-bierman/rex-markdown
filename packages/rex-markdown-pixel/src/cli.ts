@@ -12,28 +12,32 @@ const HOST_EXIT_GRACE_MS = 3_000;
 const HELP_TEXT = `rex-markdown-pixel v${VERSION}
 
 Usage:
-  rex-markdown-pixel open <file|-> [--transparent] [--no-watch] [--theme <name>]
-  rex-markdown-pixel serve <file|-> [--port <n>] [--no-watch] [--transparent] [--theme <name>]
+  rex-markdown-pixel open [--] <file|-> [--transparent] [--no-watch] [--theme <name>]
+  rex-markdown-pixel serve [--] <file|-> [--port <n>] [--no-watch] [--transparent] [--theme <name>]
   rex-markdown-pixel setup
-  rex-markdown-pixel --help | --version
+  rex-markdown-pixel doctor [--json]
+  rex-markdown-pixel --help | --version [--require-runtime]
 
 Commands:
   open    Serve <file> (or stdin with "-") and open the PixelGUI Liquid Glass viewer
   serve   Start the loopback HTTP/SSE server and print { url, token, port } JSON
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
+  doctor  Inspect PixelGUI runtime paths and report whether "open" can launch
 
 Options:
-  --transparent    Enable transparent PixelGUI WebView window
-  --no-watch       Disable live file watching / SSE reload
-  --port <n>       Port for "serve" mode (default: 0 / ephemeral)
-  --theme <name>   Theme preset name (e.g. auto, tokyo-night, catppuccin-mocha)
-  -h, --help       Show this help message
-  -v, --version    Show version
+  --transparent      Enable transparent PixelGUI WebView window
+  --no-watch         Disable live file watching / SSE reload
+  --port <n>         Port for "serve" mode (default: 0 / ephemeral)
+  --theme <name>     Theme preset (auto, dark, light, tokyo-night, catppuccin-mocha,
+                     gruvbox-dark, nord, rose-pine, solarized-dark, github-light)
+  --json             Print JSON output (for "doctor")
+  -h, --help         Show this help message
+  -v, --version      Show version
   --require-runtime  With --version, also fail unless "open" could start its viewer
 `;
 
 export interface ParsedArgs {
-  command: "open" | "serve" | "setup" | "help" | "version";
+  command: "open" | "serve" | "setup" | "doctor" | "help" | "version";
   fileArg?: string;
   isStdin: boolean;
   transparent: boolean;
@@ -41,10 +45,19 @@ export interface ParsedArgs {
   port: number;
   theme?: string;
   requireRuntime?: boolean;
+  json?: boolean;
+}
+
+function parsePortValue(value: string): number {
+  const parsed = Number(value);
+  if (!/^\d+$/.test(value) || parsed > 65535) {
+    throw new Error(`Invalid port: ${value}`);
+  }
+  return parsed;
 }
 
 export function parseCliArgs(argv: string[]): ParsedArgs {
-  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
+  if (argv.length === 0) {
     return {
       command: "help",
       isStdin: false,
@@ -53,19 +66,57 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       port: 0,
     };
   }
-  if (argv.includes("--version") || argv.includes("-v")) {
+
+  const first = argv[0];
+  if (first === "--help" || first === "-h") {
+    return {
+      command: "help",
+      isStdin: false,
+      transparent: false,
+      watch: true,
+      port: 0,
+    };
+  }
+  if (first === "--version" || first === "-v" || first === "--require-runtime") {
+    let sawVersion = first === "--version" || first === "-v";
+    let requireRuntime = first === "--require-runtime";
+    for (let i = 1; i < argv.length; i += 1) {
+      const arg = argv[i];
+      if (arg === "--help" || arg === "-h") {
+        return {
+          command: "help",
+          isStdin: false,
+          transparent: false,
+          watch: true,
+          port: 0,
+        };
+      }
+      if (arg === "--version" || arg === "-v") {
+        sawVersion = true;
+      } else if (arg === "--require-runtime") {
+        requireRuntime = true;
+      } else {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+    }
+    if (!sawVersion) {
+      throw new Error("--require-runtime must be combined with --version.");
+    }
     return {
       command: "version",
       isStdin: false,
       transparent: false,
       watch: true,
       port: 0,
-      requireRuntime: argv.includes("--require-runtime"),
+      requireRuntime,
     };
   }
 
-  const cmd = argv[0];
+  const cmd = first;
   if (cmd === "setup") {
+    if (argv.length === 2 && (argv[1] === "--help" || argv[1] === "-h")) {
+      return { command: "help", isStdin: false, transparent: false, watch: true, port: 0 };
+    }
     if (argv.length > 1) throw new Error(`Unexpected argument: ${argv[1]}`);
     return {
       command: "setup",
@@ -73,6 +124,28 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       transparent: false,
       watch: true,
       port: 0,
+    };
+  }
+  if (cmd === "doctor") {
+    let json = false;
+    for (let i = 1; i < argv.length; i += 1) {
+      const arg = argv[i];
+      if (arg === "--help" || arg === "-h") {
+        return { command: "help", isStdin: false, transparent: false, watch: true, port: 0 };
+      }
+      if (arg === "--json") {
+        json = true;
+      } else {
+        throw new Error(`Unexpected argument: ${arg}`);
+      }
+    }
+    return {
+      command: "doctor",
+      isStdin: false,
+      transparent: false,
+      watch: true,
+      port: 0,
+      json,
     };
   }
   if (cmd !== "open" && cmd !== "serve") {
@@ -85,37 +158,76 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let watch = true;
   let port = 0;
   let theme: string | undefined;
+  let endOfOptions = false;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--transparent") {
-      transparent = true;
-    } else if (arg === "--no-watch") {
-      watch = false;
-    } else if (arg === "--port") {
-      if (i + 1 >= argv.length) throw new Error("--port requires a port number.");
-      const value = argv[++i];
-      const parsed = Number(value);
-      if (!/^\d+$/.test(value) || parsed > 65535) {
-        throw new Error(`Invalid port: ${argv[i]}`);
+    if (!endOfOptions && arg === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (!endOfOptions) {
+      if (arg === "--help" || arg === "-h") {
+        return { command: "help", isStdin: false, transparent: false, watch: true, port: 0 };
       }
-      port = parsed;
-    } else if (arg === "--theme") {
-      if (i + 1 >= argv.length) throw new Error("--theme requires a theme name.");
-      const val = argv[++i];
-      if (!val || val.startsWith("-")) {
-        throw new Error("--theme requires a theme name.");
+      if (arg === "--version" || arg === "-v") {
+        return {
+          command: "version",
+          isStdin: false,
+          transparent: false,
+          watch: true,
+          port: 0,
+          requireRuntime: argv.slice(i + 1).includes("--require-runtime"),
+        };
       }
-      theme = val;
-    } else if (arg === "-") {
-      if (fileArg !== undefined || isStdin) {
-        throw new Error(`Unexpected argument: ${arg}`);
+      if (arg === "--transparent") {
+        transparent = true;
+        continue;
       }
-      isStdin = true;
-      fileArg = "-";
-    } else if (arg.startsWith("-")) {
-      throw new Error(`Unknown option: ${arg}`);
-    } else if (fileArg === undefined) {
+      if (arg === "--no-watch") {
+        watch = false;
+        continue;
+      }
+      if (arg === "--port") {
+        if (i + 1 >= argv.length) throw new Error("--port requires a port number.");
+        port = parsePortValue(argv[++i]);
+        continue;
+      }
+      if (arg.startsWith("--port=")) {
+        port = parsePortValue(arg.slice("--port=".length));
+        continue;
+      }
+      if (arg === "--theme") {
+        if (i + 1 >= argv.length) throw new Error("--theme requires a theme name.");
+        const val = argv[++i];
+        if (!val || val.startsWith("-")) {
+          throw new Error("--theme requires a theme name.");
+        }
+        theme = val;
+        continue;
+      }
+      if (arg.startsWith("--theme=")) {
+        const val = arg.slice("--theme=".length);
+        if (!val || val.startsWith("-")) {
+          throw new Error("--theme requires a theme name.");
+        }
+        theme = val;
+        continue;
+      }
+      if (arg === "-") {
+        if (fileArg !== undefined || isStdin) {
+          throw new Error(`Unexpected argument: ${arg}`);
+        }
+        isStdin = true;
+        fileArg = "-";
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+    }
+
+    if (fileArg === undefined) {
       fileArg = path.resolve(arg);
     } else {
       throw new Error(`Unexpected argument: ${arg}`);
@@ -324,10 +436,18 @@ export function findJsRuntime(): string | null {
   }
   const home = homeDir();
   candidates.push(
-    ...(home ? [path.join(home, ".bun", "bin", "bun")] : []),
+    ...(home
+      ? [
+          path.join(home, ".bun", "bin", "bun"),
+          path.join(home, ".local", "bin", "bun"),
+          path.join(home, ".local", "bin", "node"),
+        ]
+      : []),
     "/opt/homebrew/bin/bun",
     "/opt/homebrew/bin/node",
+    "/usr/local/bin/bun",
     "/usr/local/bin/node",
+    "/usr/bin/node",
     ...(home
       ? [
           path.join(home, ".local", "share", "mise", "shims", "bun"),
@@ -363,6 +483,145 @@ function requirePixelRuntime(): void {
   const pixelPkgDir = findPixelPackageDir();
   resolvePixelAppEntry();
   resolveElectronBinary(pixelPkgDir);
+}
+
+export interface DoctorCheck {
+  name: string;
+  ok: boolean;
+  path?: string;
+  detail: string;
+  required: boolean;
+}
+
+export interface DoctorReport {
+  version: string;
+  ok: boolean;
+  checks: DoctorCheck[];
+}
+
+export function collectDoctorReport(searchRoots?: string[]): DoctorReport {
+  const checks: DoctorCheck[] = [];
+
+  let pixelPkgDir: string | null = null;
+  try {
+    pixelPkgDir = findPixelPackageDir(searchRoots);
+    checks.push({
+      name: "pixelPackage",
+      ok: true,
+      path: pixelPkgDir,
+      detail: "Found @zenbu-labs/pixel package",
+      required: true,
+    });
+  } catch (err) {
+    checks.push({
+      name: "pixelPackage",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      required: true,
+    });
+  }
+
+  try {
+    const entry = resolvePixelAppEntry();
+    checks.push({
+      name: "pixelAppEntry",
+      ok: true,
+      path: entry,
+      detail: "Found pixel-app.js entry",
+      required: true,
+    });
+  } catch (err) {
+    checks.push({
+      name: "pixelAppEntry",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      required: true,
+    });
+  }
+
+  if (pixelPkgDir) {
+    try {
+      const electronBin = resolveElectronBinary(pixelPkgDir);
+      checks.push({
+        name: "electronBinary",
+        ok: true,
+        path: electronBin,
+        detail: "PixelGUI Electron runtime is installed",
+        required: true,
+      });
+    } catch (err) {
+      checks.push({
+        name: "electronBinary",
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+        required: true,
+      });
+    }
+  } else {
+    checks.push({
+      name: "electronBinary",
+      ok: false,
+      detail: "Skipped because @zenbu-labs/pixel package was not found",
+      required: true,
+    });
+  }
+
+  const jsRuntime = findJsRuntime();
+  checks.push({
+    name: "jsRuntime",
+    ok: jsRuntime !== null,
+    ...(jsRuntime ? { path: jsRuntime } : {}),
+    detail: jsRuntime
+      ? "Found JavaScript runtime for Pixel CLI launcher"
+      : "No bun/node executable found; will fall back to direct Electron launch",
+    required: false,
+  });
+
+  if (pixelPkgDir) {
+    const pixelBin = resolvePixelBinPath(pixelPkgDir);
+    checks.push({
+      name: "pixelBin",
+      ok: pixelBin !== null,
+      ...(pixelBin ? { path: pixelBin } : {}),
+      detail: pixelBin
+        ? "Found @zenbu-labs/pixel dist/bin.js launcher"
+        : "dist/bin.js absent; will launch Electron bootstrap directly",
+      required: false,
+    });
+  }
+
+  try {
+    const bootstrapDir = getPixelBootstrapDir();
+    checks.push({
+      name: "bootstrapDir",
+      ok: true,
+      path: bootstrapDir,
+      detail: "Resolved Pixel runtime data directory",
+      required: false,
+    });
+  } catch (err) {
+    checks.push({
+      name: "bootstrapDir",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      required: false,
+    });
+  }
+
+  const ok = checks.every((check) => !check.required || check.ok);
+  return { version: VERSION, ok, checks };
+}
+
+export function formatDoctorReport(report: DoctorReport): string {
+  const lines = [
+    `rex-markdown-pixel ${report.version} doctor: ${report.ok ? "ready" : "not ready"}`,
+  ];
+  for (const check of report.checks) {
+    const badge = check.ok ? "OK  " : check.required ? "FAIL" : "WARN";
+    const loc = check.path ? ` (${check.path})` : "";
+    lines.push(`  [${badge}] ${check.name}: ${check.detail}${loc}`);
+  }
+  return lines.join("\n") + "\n";
 }
 
 let hostProcess: ChildProcess | null = null;
@@ -505,12 +764,29 @@ async function main(): Promise<number> {
   if (parsed.command === "setup") {
     return runSetup();
   }
+  if (parsed.command === "doctor") {
+    const report = collectDoctorReport();
+    if (parsed.json) {
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatDoctorReport(report));
+    }
+    return report.ok ? 0 : 1;
+  }
 
   let stdinContent: string | undefined;
   if (parsed.isStdin) {
     stdinContent = await new Response(Bun.stdin.stream()).text();
-  } else if (!fs.existsSync(parsed.fileArg!)) {
-    throw new Error(`File not found: ${parsed.fileArg}`);
+  } else {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(parsed.fileArg!);
+    } catch {
+      throw new Error(`File not found: ${parsed.fileArg}`);
+    }
+    if (!stat.isFile()) {
+      throw new Error(`Not a regular file: ${parsed.fileArg}`);
+    }
   }
 
   const server = await startMarkdownServer({

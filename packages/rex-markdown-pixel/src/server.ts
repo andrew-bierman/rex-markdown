@@ -22,6 +22,8 @@ const ALLOWED_IMAGE_EXTS = new Set([
 const POLL_INTERVAL_MS = 500;
 // Steady writes keep resetting the debounce; reload at least this often while they last.
 const MAX_RELOAD_DELAY_MS = 250;
+// Grace period before marking a vanished file as missing, so atomic saves do not flicker.
+const DEFAULT_MISSING_GRACE_MS = 300;
 
 export interface DocSnapshot {
   content: string;
@@ -33,6 +35,8 @@ export interface DocSnapshot {
   watching: boolean;
   isStdin: boolean;
   transparent: boolean;
+  missing: boolean;
+  missingSince?: number;
 }
 
 export interface MarkdownServerOptions {
@@ -45,6 +49,8 @@ export interface MarkdownServerOptions {
   webDistDir?: string;
   keepaliveMs?: number;
   debounceMs?: number;
+  pollIntervalMs?: number;
+  missingGraceMs?: number;
 }
 
 export interface MarkdownServer {
@@ -138,7 +144,11 @@ export function resolveSafeLocalAsset(
   let realAsset: string;
   try {
     realAsset = fs.realpathSync(candidate);
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "EACCES" || code === "EPERM") {
+      return { ok: false, status: 403, error: "Asset is not readable." };
+    }
     return { ok: false, status: 404, error: "Asset not found." };
   }
 
@@ -153,7 +163,11 @@ export function resolveSafeLocalAsset(
     if (!fs.statSync(realAsset).isFile()) {
       return { ok: false, status: 404, error: "Asset is not a file." };
     }
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "EACCES" || code === "EPERM") {
+      return { ok: false, status: 403, error: "Asset is not readable." };
+    }
     return { ok: false, status: 404, error: "Asset not found." };
   }
 
@@ -176,6 +190,8 @@ export async function startMarkdownServer(
   const resolveAsset = createAssetResolver(options.webDistDir);
   const keepaliveMs = options.keepaliveMs ?? 15_000;
   const debounceMs = options.debounceMs ?? 40;
+  const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+  const missingGraceMs = options.missingGraceMs ?? DEFAULT_MISSING_GRACE_MS;
 
   let revision = 1;
   let current: DocSnapshot;
@@ -192,6 +208,9 @@ export async function startMarkdownServer(
   } {
     const target = fs.realpathSync(absFile);
     const stat = fs.statSync(target);
+    if (!stat.isFile()) {
+      throw new Error(`Not a regular file: ${absFile}`);
+    }
     const content = fs.readFileSync(target, "utf8");
     lastRead = fileIdentity(stat);
     return {
@@ -213,6 +232,7 @@ export async function startMarkdownServer(
       watching: false,
       isStdin: true,
       transparent,
+      missing: false,
     };
   } else {
     const initial = readDocFromDisk();
@@ -224,10 +244,12 @@ export async function startMarkdownServer(
       watching,
       isStdin: false,
       transparent,
+      missing: false,
     };
   }
 
   const listeners = new Set<() => void>();
+  const activeSseCleanups = new Set<() => void>();
   function notifyListeners(): void {
     for (const fn of listeners) {
       fn();
@@ -237,14 +259,52 @@ export async function startMarkdownServer(
   let fileWatcher: fs.FSWatcher | null = null;
   let dirWatcher: fs.FSWatcher | null = null;
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let reattachTimer: ReturnType<typeof setTimeout> | null = null;
+  let missingTimer: ReturnType<typeof setTimeout> | null = null;
   let reloadDeadline = 0;
   let stopped = false;
+
+  function cancelMissingTimer(): void {
+    if (missingTimer) {
+      clearTimeout(missingTimer);
+      missingTimer = null;
+    }
+  }
+
+  function scheduleMissingCheck(): void {
+    if (stopped || isStdin || !watching || current.missing || missingTimer) return;
+    missingTimer = setTimeout(() => {
+      missingTimer = null;
+      if (stopped || current.missing) return;
+      try {
+        const target = fs.realpathSync(absFile);
+        if (fs.statSync(target).isFile()) {
+          refreshDoc();
+          return;
+        }
+      } catch {
+        // Still missing or dangling symlink.
+      }
+      revision += 1;
+      lastRead = "";
+      current = {
+        ...current,
+        revision,
+        missing: true,
+        missingSince: Date.now(),
+      };
+      notifyListeners();
+    }, missingGraceMs);
+    missingTimer.unref?.();
+  }
 
   function refreshDoc(): void {
     if (isStdin) return;
     try {
       const next = readDocFromDisk();
+      cancelMissingTimer();
       if (
+        current.missing ||
         next.content !== current.content ||
         next.mtimeMs !== current.mtimeMs ||
         next.sizeBytes !== current.sizeBytes
@@ -258,11 +318,13 @@ export async function startMarkdownServer(
           watching,
           isStdin: false,
           transparent,
+          missing: false,
         };
         notifyListeners();
       }
     } catch {
-      // File may be mid-atomic-replace; next event will pick it up.
+      // File may be mid-atomic-replace or genuinely removed/renamed; transition after grace period.
+      scheduleMissingCheck();
     }
   }
 
@@ -288,7 +350,12 @@ export async function startMarkdownServer(
       fileWatcher = fs.watch(realTarget, (eventType) => {
         scheduleRefresh();
         if (eventType === "rename") {
-          setTimeout(attachFileWatcher, debounceMs);
+          if (reattachTimer) clearTimeout(reattachTimer);
+          reattachTimer = setTimeout(() => {
+            reattachTimer = null;
+            attachFileWatcher();
+          }, debounceMs);
+          reattachTimer.unref?.();
         }
       });
       fileWatcher.on("error", () => {});
@@ -297,20 +364,13 @@ export async function startMarkdownServer(
     }
   }
 
-  // Compares with what was last read. fs.watchFile compares with its own first look, which comes after
-  // that read, so it would miss a change made in between.
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  function poll(): void {
-    fs.stat(absFile, (err, stat) => {
-      if (stopped || err || fileIdentity(stat) === lastRead) return;
-      scheduleRefresh();
-      attachFileWatcher();
-    });
-  }
-
-  if (watching && !isStdin) {
-    pollTimer = setInterval(poll, POLL_INTERVAL_MS);
-    let realTargetDir = docDir!;
+  function attachDirWatcher(): void {
+    if (stopped || !docDir) return;
+    if (dirWatcher) {
+      dirWatcher.close();
+      dirWatcher = null;
+    }
+    let realTargetDir = docDir;
     let targetBase = path.basename(absFile);
     try {
       const realTarget = fs.realpathSync(absFile);
@@ -320,8 +380,6 @@ export async function startMarkdownServer(
       // Fallback to absFile dir/base
     }
     const origBase = path.basename(absFile);
-
-    attachFileWatcher();
     try {
       dirWatcher = fs.watch(realTargetDir, (_eventType, filename) => {
         const name = filename ? filename.toString() : "";
@@ -334,6 +392,35 @@ export async function startMarkdownServer(
     } catch {
       // Directory watcher is best-effort alongside fileWatcher
     }
+  }
+
+  // Compares with what was last read. fs.watchFile compares with its own first look, which comes after
+  // that read, so it would miss a change made in between.
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  function poll(): void {
+    fs.stat(absFile, (err, stat) => {
+      if (stopped) return;
+      if (err || !stat.isFile()) {
+        scheduleMissingCheck();
+        return;
+      }
+      if (!current.missing && fileIdentity(stat) === lastRead) {
+        cancelMissingTimer();
+        return;
+      }
+      cancelMissingTimer();
+      scheduleRefresh();
+      attachFileWatcher();
+      if (current.missing) {
+        attachDirWatcher();
+      }
+    });
+  }
+
+  if (watching && !isStdin) {
+    pollTimer = setInterval(poll, pollIntervalMs);
+    attachFileWatcher();
+    attachDirWatcher();
   }
 
   function isApiAuthorized(
@@ -365,10 +452,30 @@ export async function startMarkdownServer(
   // must not leave them behind to keep the process alive.
   function releaseWatchers(): void {
     stopped = true;
-    if (pollTimer) clearInterval(pollTimer);
-    if (reloadTimer) clearTimeout(reloadTimer);
-    if (fileWatcher) fileWatcher.close();
-    if (dirWatcher) dirWatcher.close();
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (reloadTimer) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+    if (reattachTimer) {
+      clearTimeout(reattachTimer);
+      reattachTimer = null;
+    }
+    cancelMissingTimer();
+    if (fileWatcher) {
+      fileWatcher.close();
+      fileWatcher = null;
+    }
+    if (dirWatcher) {
+      dirWatcher.close();
+      dirWatcher = null;
+    }
+    for (const cleanup of [...activeSseCleanups]) {
+      cleanup();
+    }
     listeners.clear();
   }
 
@@ -404,10 +511,18 @@ export async function startMarkdownServer(
         const cleanup = () => {
           if (closed) return;
           closed = true;
-          if (keepaliveTimer) clearInterval(keepaliveTimer);
-          if (onNotify) listeners.delete(onNotify);
+          activeSseCleanups.delete(cleanup);
+          if (keepaliveTimer) {
+            clearInterval(keepaliveTimer);
+            keepaliveTimer = null;
+          }
+          if (onNotify) {
+            listeners.delete(onNotify);
+            onNotify = null;
+          }
         };
 
+        activeSseCleanups.add(cleanup);
         req.signal.addEventListener("abort", cleanup);
 
         const encoder = new TextEncoder();
@@ -440,6 +555,7 @@ export async function startMarkdownServer(
                 cleanup();
               }
             }, keepaliveMs);
+            keepaliveTimer.unref?.();
           },
           cancel() {
             cleanup();
