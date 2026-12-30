@@ -18,6 +18,7 @@ scratch="$HOME/.cache/rxm"
 mkdir -p "$scratch"
 TMPDIR="$scratch" bash tests/rex/smoke.sh   # script mode: rex do init.lua --action NAME
 TMPDIR="$scratch" python3 -I tests/e2e_rex.py   # server mode: the plugin in the server's own init.lua
+TMPDIR="$scratch" python3 -I tests/e2e_pixel.py   # server mode: renderer = "pixel" and "auto" with a stand-in viewer
 TMPDIR="$scratch" scripts/e2e   # every suite, including Amber (needs the network)
 ```
 
