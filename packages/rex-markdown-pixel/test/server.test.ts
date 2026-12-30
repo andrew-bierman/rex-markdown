@@ -373,4 +373,175 @@ setTimeout(() => server.stop(), 5);
     fs.writeFileSync(image, "png");
     expect(resolveSafeLocalAsset("/", path.relative("/", fs.realpathSync(image))).ok).toBe(true);
   });
+
+  test("rejects directories as non-regular files at startup", async () => {
+    const dir = makeTempDir("rxm-dir-err-");
+    await expect(startMarkdownServer({ filePath: dir })).rejects.toThrow("Not a regular file");
+  });
+
+  test("marks deleted files as missing after grace period and recovers via SSE when recreated", async () => {
+    const dir = makeTempDir("rxm-missing-");
+    const file = path.join(dir, "PLAN.md");
+    fs.writeFileSync(file, "# Initial plan\n", "utf8");
+
+    activeServer = await startMarkdownServer({
+      filePath: file,
+      debounceMs: 15,
+      pollIntervalMs: 30,
+      missingGraceMs: 60,
+    });
+
+    const ac = new AbortController();
+    const res = await fetch(
+      `${activeServer.origin}/api/events?token=${activeServer.token}`,
+      { signal: ac.signal },
+    );
+    expect(res.status).toBe(200);
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    async function readNextEvent(): Promise<{
+      content: string;
+      revision: number;
+      missing: boolean;
+      missingSince?: number;
+    }> {
+      while (true) {
+        const sep = buffer.indexOf("\n\n");
+        if (sep >= 0) {
+          const chunk = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          if (chunk.startsWith("data: ")) {
+            return JSON.parse(chunk.slice(6)) as {
+              content: string;
+              revision: number;
+              missing: boolean;
+              missingSince?: number;
+            };
+          }
+          continue;
+        }
+        const { done, value } = await reader.read();
+        if (done) throw new Error("SSE stream closed early");
+        buffer += decoder.decode(value, { stream: true });
+      }
+    }
+
+    const first = await readNextEvent();
+    expect(first.content).toBe("# Initial plan\n");
+    expect(first.missing).toBe(false);
+
+    // Delete the file and confirm missing transition preserves last readable content.
+    fs.unlinkSync(file);
+    const vanished = await readNextEvent();
+    expect(vanished.missing).toBe(true);
+    expect(typeof vanished.missingSince).toBe("number");
+    expect(vanished.content).toBe("# Initial plan\n");
+    expect(vanished.revision).toBeGreaterThan(first.revision);
+
+    // Recreate with identical content: server must still clear missing and push recovery.
+    fs.writeFileSync(file, "# Initial plan\n", "utf8");
+    const restored = await readNextEvent();
+    expect(restored.missing).toBe(false);
+    expect(restored.missingSince).toBeUndefined();
+    expect(restored.content).toBe("# Initial plan\n");
+    expect(restored.revision).toBeGreaterThan(vanished.revision);
+
+    ac.abort();
+  }, 15_000);
+
+  test("atomic save does not flicker missing state", async () => {
+    const dir = makeTempDir("rxm-atomic-nomiss-");
+    const file = path.join(dir, "DOC.md");
+    fs.writeFileSync(file, "# v1\n", "utf8");
+
+    activeServer = await startMarkdownServer({
+      filePath: file,
+      debounceMs: 15,
+      pollIntervalMs: 30,
+      missingGraceMs: 250,
+    });
+
+    const ac = new AbortController();
+    const res = await fetch(
+      `${activeServer.origin}/api/events?token=${activeServer.token}`,
+      { signal: ac.signal },
+    );
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    async function readNext(): Promise<{ content: string; missing: boolean }> {
+      while (true) {
+        const sep = buffer.indexOf("\n\n");
+        if (sep >= 0) {
+          const chunk = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          if (chunk.startsWith("data: ")) {
+            return JSON.parse(chunk.slice(6)) as { content: string; missing: boolean };
+          }
+          continue;
+        }
+        const { done, value } = await reader.read();
+        if (done) throw new Error("SSE stream closed early");
+        buffer += decoder.decode(value, { stream: true });
+      }
+    }
+
+    const initial = await readNext();
+    expect(initial.missing).toBe(false);
+
+    const tmp = path.join(dir, ".DOC.md.tmp");
+    fs.writeFileSync(tmp, "# v2\n", "utf8");
+    fs.renameSync(tmp, file);
+
+    const updated = await readNext();
+    expect(updated.content).toBe("# v2\n");
+    expect(updated.missing).toBe(false);
+
+    ac.abort();
+  }, 15_000);
+
+  test("stop() clears active SSE keepalive intervals", async () => {
+    const dir = makeTempDir("rxm-sse-stop-");
+    const file = path.join(dir, "DOC.md");
+    fs.writeFileSync(file, "# hi\n", "utf8");
+
+    const started: unknown[] = [];
+    const cleared = new Set<unknown>();
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    const setSpy = spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+      const timer = realSet(...args);
+      started.push(timer);
+      return timer;
+    }) as typeof setInterval);
+    const clearSpy = spyOn(globalThis, "clearInterval").mockImplementation(((timer?: Parameters<typeof clearInterval>[0]) => {
+      cleared.add(timer);
+      return realClear(timer);
+    }) as typeof clearInterval);
+
+    try {
+      activeServer = await startMarkdownServer({ filePath: file, watch: false, keepaliveMs: 10_000 });
+      const res = await fetch(`${activeServer.origin}/api/events?token=${activeServer.token}`);
+      expect(res.status).toBe(200);
+      // Read the initial SSE frame so the ReadableStream start() has registered its keepalive timer.
+      const reader = res.body!.getReader();
+      await reader.read();
+
+      expect(started.length).toBeGreaterThan(0);
+      activeServer.stop(true);
+      activeServer = null;
+
+      for (const timer of started) {
+        expect(cleared.has(timer)).toBe(true);
+        realClear(timer as Parameters<typeof clearInterval>[0]);
+      }
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
 });
