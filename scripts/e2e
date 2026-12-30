@@ -12,6 +12,7 @@ mkdir -p "$TMPDIR"
 rex version
 
 python3 -I tests/e2e_rex.py
+python3 -I tests/e2e_pixel.py
 bash tests/rex/minimal-path-e2e.sh
 if [[ $suite == actions ]]; then exit 0; fi
 
